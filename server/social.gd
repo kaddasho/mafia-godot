@@ -15,6 +15,7 @@ const MSG_GAP_MS := 400
 const PHOTO_MAX := 200 * 1024  # bytes after decoding (the app sends ~256 px JPEGs)
 const IMAGE_MAX := 600 * 1024  # bytes after decoding (the app sends <= 1024 px JPEGs)
 const REPORT_MAX := 300
+const NEW_ACCOUNTS_PER_MIN := 60  # brand-new accounts the whole server accepts per minute
 const HISTORY_PAGE := 30
 
 const Progression := preload("res://progression.gd")
@@ -23,6 +24,7 @@ var store: Node
 var server: Node  # for _send(id, data) and the room of a client
 var online: Dictionary = {}  # account id -> Client
 var _last_msg: Dictionary = {}  # account id -> ms
+var _new_accounts: Array = []  # creation times (ms) of accounts made in the last minute
 
 
 func handles(t: String) -> bool:
@@ -141,6 +143,14 @@ func _auth(c: Object, m: Dictionary) -> void:
 		profile.name = "Player"
 	var p: Dictionary = await store.get_player(id)
 	if p.is_empty():
+		# at most NEW_ACCOUNTS_PER_MIN brand-new accounts a minute for the whole server: a script
+		# creating fake accounts in bulk is slowed down, real new players almost never notice
+		var now := Time.get_ticks_msec()
+		_new_accounts = _new_accounts.filter(func(t: int) -> bool: return now - t < 60000)
+		if _new_accounts.size() >= NEW_ACCOUNTS_PER_MIN:
+			_err(c, "busy")
+			return
+		_new_accounts.append(now)
 		p = profile.duplicate()
 		p.merge({"id": id, "secret_hash": _hash(secret), "tag": randi_range(1000, 9999)})
 		p = await store.create_player(p)

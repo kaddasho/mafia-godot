@@ -8,6 +8,18 @@ const Store := preload("res://store.gd")
 const Social := preload("res://social.gd")
 const CODE_CHARS := "ABCDEFGHJKLMNPQRSTUVWXYZ"
 const MAX_VOICE_BYTES := 4096
+## Flood protection. Each player has two buckets that refill over time: one for text messages, one
+## for voice packets. A normal player never empties them (talking sends ~17 voice packets a second,
+## tapping around a few messages); a modified app that floods gets its extra packets dropped, and one
+## that keeps flooding is disconnected. Online every player arrives through the host's proxy, so the
+## server cannot tell people apart by address: limits are per connection, plus a cap on all of them.
+const TEXT_BURST := 40.0  # messages that may arrive at once (opening a screen sends several)
+const TEXT_PER_SEC := 12.0
+const VOICE_BURST := 40.0  # voice packets
+const VOICE_PER_SEC := 25.0  # 60 ms packets: ~17 a second while talking
+const FLOOD_KICK := 400  # packets dropped in a row before the connection is closed
+const MAX_CLIENTS := 3000  # all open connections together
+const HANDSHAKE_MS := 10000  # a connection must finish opening within this time
 const DEFAULT_NAMES := {"ar": "لاعب", "ru": "Игрок", "en": "Player", "tr": "Oyuncu", "de": "Spieler"}
 
 
@@ -23,6 +35,30 @@ class Client:
 	var allow_join: bool = true  # privacy: friends may join this player's room without asking
 	var profile: Dictionary = {}  # name / gender / country / avatar from the last sign-in
 	var progress: Dictionary = {}  # level / frame / title shown on this player's seat
+	var opened_at: int = 0  # when the socket was accepted (ms)
+	var text_tokens: float = TEXT_BURST
+	var voice_tokens: float = VOICE_BURST
+	var refilled_at: int = 0
+	var dropped: int = 0  # packets dropped in a row for flooding
+
+	## Takes one token from the text or voice bucket; false = over the limit, drop the packet.
+	func allow(voice: bool, now: int) -> bool:
+		var dt := (now - refilled_at) / 1000.0
+		refilled_at = now
+		text_tokens = minf(TEXT_BURST, text_tokens + dt * TEXT_PER_SEC)
+		voice_tokens = minf(VOICE_BURST, voice_tokens + dt * VOICE_PER_SEC)
+		if voice:
+			if voice_tokens < 1.0:
+				dropped += 1
+				return false
+			voice_tokens -= 1.0
+		else:
+			if text_tokens < 1.0:
+				dropped += 1
+				return false
+			text_tokens -= 1.0
+		dropped = 0
+		return true
 
 
 var _tcp := TCPServer.new()
@@ -57,7 +93,12 @@ func _ready() -> void:
 
 func _process(_delta: float) -> void:
 	while _tcp.is_connection_available():
+		if _clients.size() >= MAX_CLIENTS:
+			_tcp.take_connection().disconnect_from_host()  # full: refuse instead of slowing everyone
+			continue
 		var c := Client.new()
+		c.opened_at = Room.now_ms()
+		c.refilled_at = c.opened_at
 		c.id = _crypto.generate_random_bytes(4).hex_encode()
 		c.token = _crypto.generate_random_bytes(16).hex_encode()
 		c.ws = WebSocketPeer.new()
@@ -67,16 +108,26 @@ func _process(_delta: float) -> void:
 		c.ws.accept_stream(_tcp.take_connection())
 		_clients[c.id] = c
 
+	var tick_now := Room.now_ms()
 	for c: Client in _clients.values():
 		c.ws.poll()
 		match c.ws.get_ready_state():
+			WebSocketPeer.STATE_CONNECTING:
+				if tick_now - c.opened_at > HANDSHAKE_MS:
+					c.ws.close()  # never finished opening: don't let half-open sockets pile up
 			WebSocketPeer.STATE_OPEN:
 				if not c.welcomed:
 					c.welcomed = true
 					_send(c.id, {"t": "welcome", "id": c.id, "token": c.token})
 				while c.ws.get_available_packet_count() > 0:
 					var pkt := c.ws.get_packet()
-					if c.ws.was_string_packet():
+					var text := c.ws.was_string_packet()
+					if not c.allow(not text, tick_now):
+						if c.dropped >= FLOOD_KICK:
+							c.ws.close(1008, "flood")
+							break
+						continue  # over the limit: dropped
+					if text:
 						_handle(c, pkt.get_string_from_utf8())
 					else:
 						_relay_voice(c, pkt)
