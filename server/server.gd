@@ -78,6 +78,8 @@ func _ready() -> void:
 			port = int(arg.get_slice("=", 1))
 		elif arg.begins_with("--grace="):
 			Room.grace_ms = int(arg.get_slice("=", 1))
+		elif arg.begins_with("--botwait="):
+			Room.bot_wait_ms = int(arg.get_slice("=", 1))
 	var store := Store.new()
 	add_child(store)
 	_social = Social.new()
@@ -195,6 +197,7 @@ func _handle(c: Client, text: String) -> void:
 				target = _new_room(player_name, true, Room.MAX_PLAYERS)
 				target.lang = str(m.get("lang", ""))
 				target.auto_start = true  # quick-play rooms start themselves; hosted rooms wait for the host
+				target.bot_fill = true  # and bots fill the seats when not enough people come
 			err = _enter_room(c, target, player_name, m)
 		"list":
 			var listed := []

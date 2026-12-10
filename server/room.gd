@@ -21,9 +21,19 @@ const PACES := {
 }
 const NIGHT_ROLES: Array[String] = ["mafia", "doctor", "detective"]
 const TALK_PHASES: Array[String] = ["night", "day", "vote", "result"]
+const BOT_WAIT_MS := 20000  # quick play: bots fill the room when it stays short of players this long
+const BOT_TARGET := 7  # quick play: seats filled up to this many with bots
+const BOT_NAMES_AR := [["سامر", "m"], ["ليلى", "f"], ["كريم", "m"], ["نور", "f"], ["يوسف", "m"], ["ريم", "f"], ["عمر", "m"],
+	["هبة", "f"], ["خالد", "m"], ["سلمى", "f"], ["طارق", "m"], ["دانة", "f"], ["فادي", "m"], ["جود", "f"], ["مازن", "m"],
+	["رنا", "f"], ["زياد", "m"], ["لين", "f"], ["باسل", "m"], ["تالا", "f"]]
+const BOT_NAMES_INTL := [["Alex", "m"], ["Mia", "f"], ["Leo", "m"], ["Emma", "f"], ["Ivan", "m"], ["Sara", "f"], ["Emre", "m"],
+	["Lena", "f"], ["Max", "m"], ["Zoe", "f"], ["Omar", "m"], ["Nina", "f"], ["Can", "m"], ["Elif", "f"], ["Tom", "m"]]
+const BOT_COUNTRIES_AR := ["sy", "sa", "eg", "iq", "jo", "lb", "ma", "dz", "ae", "kw", "ps", "tn"]
+const BOT_COUNTRIES_INTL := ["de", "tr", "ru", "us", "gb", "fr", "nl", "sy", "eg"]
 
 ## How long a disconnected player keeps their seat before they count as having left.
 static var grace_ms: int = 60000
+static var bot_wait_ms: int = BOT_WAIT_MS  # tests shorten it with --botwait=
 
 var code: String
 var name: String
@@ -32,6 +42,10 @@ var max_players: int
 
 var lang: String = ""  # creator's language, shown in the public room list
 var auto_start: bool = false  # quick-play rooms start on their own once enough players are in
+var bot_fill: bool = false  # quick-play rooms: bots take the empty seats when players are short
+var _human_join_at: int = 0  # when the last real player joined the lobby (bots wait BOT_WAIT_MS after it)
+var _bot_add_at: int = 0  # next bot joins at this time (one by one, like people coming in)
+var _bot_seq: int = 0
 var pace: String = "medium"
 var mafia_count: int = 0  # 0 = automatic
 var open_talk: bool = false  # discussion without a time limit; the host moves it on to the vote
@@ -92,6 +106,8 @@ func find(id: String) -> Dictionary:
 ## True when nobody is connected and nobody is still within their reconnect window.
 func is_empty() -> bool:
 	for p in players:
+		if p.get("bot", false):
+			continue
 		if p.connected or p.drop_at > 0:
 			return false
 	return waiting.is_empty()
@@ -119,18 +135,26 @@ func summary() -> Dictionary:
 # --- lobby ---
 
 func add_player(id: String, player_name: String, gender: String = "", country: String = "", account: String = "", avatar: int = 0, photo: String = "", extra: Dictionary = {}) -> String:
-	if seats_taken() >= max_players:
+	if seats_taken() >= max_players and not (phase == "lobby" and _bot_ids().size() > 0 and not id.begins_with("bot-")):
 		return "room_full"
+	if seats_taken() >= max_players:  # full in the lobby, but a bot gives up its seat
+		_remove_bot(_bot_ids()[-1])
 	var p := {"id": id, "name": player_name, "gender": gender, "country": country, "account": account, "avatar": avatar, "photo": photo,
 		"ready": false, "connected": true, "alive": true, "role": "", "gone": false, "drop_at": 0,
 		"level": int(extra.get("level", 0)), "frame": str(extra.get("frame", "")), "title": str(extra.get("title", ""))}
+	if bool(extra.get("bot", false)):
+		p.bot = true
+		p.ready = true
 	if phase != "lobby":
 		# a game is running: wait for the next round instead of joining it
 		waiting.append(p)
 		_send.call(id, view_for(p))
 		return ""
 	players.append(p)
-	if host_id == "":
+	if not p.get("bot", false):
+		_human_join_at = now_ms()
+		_trim_bots()
+	if host_id == "" and not p.get("bot", false):
 		host_id = id
 	_update_auto_start()
 	broadcast()
@@ -463,6 +487,7 @@ func tick(now: int) -> void:
 	for p in players.duplicate():
 		if p.drop_at > 0 and now >= p.drop_at:
 			remove_player(p.id)
+	_bots_tick(now)
 	if phase == "lobby":
 		if auto_start_at > 0 and now >= auto_start_at:
 			auto_start_at = 0
@@ -702,7 +727,8 @@ func game_results() -> Array:
 			"last_mafia": p.role == "mafia" and p.alive and alive_mafia == 1,
 			"last_standing": winner == team and p.alive and team_left == 1,
 			"healed": bool(_healed.get(p.id, false)), "big_game": players.size() >= 8,
-			"players": accounts.size(), "rounds": round_no, "group": accounts})
+			"players": maxi(accounts.size(), players.filter(func(q: Dictionary) -> bool: return not q.gone).size()),
+			"rounds": round_no, "group": accounts})
 	return out
 
 
@@ -734,6 +760,7 @@ func _back_to_lobby() -> void:
 	phase = "lobby"
 	deadline = 0
 	winner = ""
+	_trim_bots()
 	_update_auto_start()
 	broadcast()
 
@@ -749,7 +776,7 @@ func _update_auto_start() -> void:
 func _pick_host() -> void:
 	host_id = ""
 	for p in players:
-		if p.connected:
+		if p.connected and not p.get("bot", false):
 			host_id = p.id
 			return
 
@@ -855,3 +882,160 @@ func view_for(me: Dictionary) -> Dictionary:
 		d["voted"] = votes.size()
 		d["voters"] = alive
 	return d
+
+
+# --- bots (quick play) ---
+# Bots are seats without a connection: the room plays their turns. They join a quick-play room that
+# waited BOT_WAIT_MS without enough people, fill it up to BOT_TARGET, and give their seat to every
+# real player who comes (in the lobby, or at the next round). Silent: they act, pass and vote.
+
+func _bot_ids() -> Array[String]:
+	var out: Array[String] = []
+	for p in players:
+		if p.get("bot", false):
+			out.append(p.id)
+	return out
+
+
+func _humans() -> int:
+	return players.filter(func(p: Dictionary) -> bool: return not p.get("bot", false) and p.connected and not p.gone).size() + waiting.size()
+
+
+func _add_bot() -> void:
+	var arabic := lang == "" or lang == "ar"
+	var names: Array = BOT_NAMES_AR if arabic else BOT_NAMES_INTL
+	var taken := players.map(func(p: Dictionary) -> String: return str(p.name))
+	var free := names.filter(func(n: Array) -> bool: return not taken.has(n[0]))
+	var pick: Array = (free if not free.is_empty() else names).pick_random()
+	var gender: String = pick[1]
+	var portraits := range(1, 16).filter(func(i: int) -> bool: return (i % 2 == 1) == (gender == "m"))
+	var level := randi_range(2, 30)
+	var frames := ["", "bronze", "silver", "gold", "lightning", "violet_night"].filter(func(f: String) -> bool:
+		return f == "" or level >= {"bronze": 2, "silver": 5, "gold": 10, "lightning": 8, "violet_night": 12}[f])
+	var countries: Array = BOT_COUNTRIES_AR if arabic else BOT_COUNTRIES_INTL
+	_bot_seq += 1
+	var id := "bot-%d-%d" % [_bot_seq, randi() % 100000]
+	if add_player(id, pick[0], gender, countries.pick_random(), "", portraits.pick_random(), "",
+			{"level": level, "frame": frames.pick_random(), "title": "", "bot": true}) != "":
+		push_warning("bot could not join room %s" % code)
+
+
+func _remove_bot(id: String) -> void:
+	var i := _index(id)
+	if i >= 0 and phase == "lobby":
+		players.remove_at(i)
+
+
+## Bots step aside for real players: never more seats than BOT_TARGET while bots sit in them.
+func _trim_bots() -> void:
+	if phase != "lobby":
+		return
+	var ids := _bot_ids()
+	while not ids.is_empty() and (players.size() > BOT_TARGET or _humans() == 0):
+		_remove_bot(ids.pop_back())
+
+
+func _bots_tick(now: int) -> void:
+	if phase == "lobby":
+		if not bot_fill or _humans() == 0 or players.size() >= BOT_TARGET:
+			_bot_add_at = 0
+			return
+		if now - _human_join_at < bot_wait_ms:
+			return
+		if _bot_add_at == 0:
+			_bot_add_at = now + randi_range(500, 2500)
+		elif now >= _bot_add_at:
+			_bot_add_at = 0
+			_add_bot()
+		return
+	if _bot_ids().is_empty():
+		return
+	if phase == "day":
+		var sp := find(current_speaker())
+		if not sp.is_empty() and sp.get("bot", false):
+			if int(sp.get("bot_turn_at", 0)) == 0 or int(sp.get("bot_turn_for", -1)) != turn_idx:
+				sp.bot_turn_at = now + randi_range(3000, 7000)
+				sp.bot_turn_for = turn_idx
+			elif now >= int(sp.bot_turn_at):
+				sp.bot_turn_at = 0
+				turn(sp.id, "pass")
+				return
+	for p in players.duplicate():
+		if not p.get("bot", false) or not p.alive or p.gone:
+			continue
+		var key := "%s/%d" % [phase, round_no]
+		if str(p.get("bot_key", "")) != key:  # new phase: pick when this bot acts
+			p.bot_key = key
+			p.bot_at = now + _bot_delay()
+			continue
+		if int(p.get("bot_at", 0)) == 0 or now < int(p.bot_at):
+			continue
+		p.bot_at = 0
+		var before := phase
+		_bot_act(p)
+		if phase != before:
+			return  # the phase moved on: the rest act in the next one
+
+
+func _bot_delay() -> int:
+	match phase:
+		"night":
+			return randi_range(4000, 14000)
+		"day":
+			return randi_range(15000, 35000)  # "skip the discussion" after people had time to talk
+		"vote":
+			return randi_range(5000, 16000)
+	return 0
+
+
+func _bot_act(b: Dictionary) -> void:
+	var others := players.filter(func(q: Dictionary) -> bool: return q.alive and not q.gone and q.id != b.id)
+	if others.is_empty():
+		return
+	match phase:
+		"night":
+			match b.role:
+				"mafia":
+					var town := others.filter(func(q: Dictionary) -> bool: return q.role != "mafia")
+					if town.is_empty():
+						return
+					var target: String = town.pick_random().id
+					for q in players:  # follow the other mafia's pick most of the time
+						if q.role == "mafia" and q.id != b.id and night_actions.has(q.id) and randf() < 0.8:
+							target = night_actions[q.id]
+							break
+					act(b.id, target)
+				"doctor":
+					act(b.id, b.id if randf() < 0.3 else others.pick_random().id)
+				"detective":
+					var seen := (checks.get(b.id, []) as Array).map(func(c: Dictionary) -> String: return str(c.target))
+					var fresh := others.filter(func(q: Dictionary) -> bool: return not seen.has(q.id))
+					act(b.id, (fresh if not fresh.is_empty() else others).pick_random().id)
+		"day":
+			skip(b.id)
+		"vote":
+			vote(b.id, _bot_vote(b, others))
+
+
+func _bot_vote(b: Dictionary, others: Array) -> String:
+	if b.role == "detective":  # a mafia it found and still alive
+		for c: Dictionary in checks.get(b.id, []):
+			var t := find(str(c.target))
+			if bool(c.get("mafia", false)) and not t.is_empty() and t.alive:
+				return t.id
+	var pool := others if b.role != "mafia" else others.filter(func(q: Dictionary) -> bool: return q.role != "mafia")
+	if pool.is_empty():
+		return ""
+	var tally := {}
+	for v: String in votes.values():
+		if v != "" and v != b.id and pool.any(func(q: Dictionary) -> bool: return q.id == v):
+			tally[v] = int(tally.get(v, 0)) + 1
+	if not tally.is_empty() and randf() < (0.65 if b.role == "mafia" else 0.55):
+		var best := ""
+		for k: String in tally:
+			if best == "" or tally[k] > tally[best]:
+				best = k
+		return best
+	if b.role != "mafia" and randf() < 0.15:
+		return ""  # skip
+	return pool.pick_random().id

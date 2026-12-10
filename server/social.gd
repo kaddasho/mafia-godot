@@ -30,7 +30,7 @@ var _new_accounts: Array = []  # creation times (ms) of accounts made in the las
 func handles(t: String) -> bool:
 	return t in ["auth", "friends", "search", "friend_request", "friend_respond", "friend_remove", "msg_send", "msg_history",
 		"invite", "photo_set", "photo_remove", "photo_get", "img_send", "img_get", "block", "unblock", "report",
-		"report_msg", "link_start", "link_finish", "account_delete", "privacy", "join_friend", "join_answer", "host_answer", "invite_answer", "equip", "leaderboard"]
+		"report_msg", "link_start", "link_finish", "link_native", "ad_double", "account_delete", "privacy", "join_friend", "join_answer", "host_answer", "invite_answer", "equip", "leaderboard"]
 
 
 func handle(c: Object, m: Dictionary) -> void:
@@ -81,6 +81,10 @@ func handle(c: Object, m: Dictionary) -> void:
 			await _report_msg(c, int(m.get("id", 0)), str(m.get("reason", "")))
 		"link_start":
 			_link_start(c, str(m.get("nonce", "")))
+		"ad_double":
+			await _ad_double(c)
+		"link_native":
+			await _link_native(c, str(m.get("id_token", "")), str(m.get("nonce", "")))
 		"account_delete":
 			await _account_delete(c)
 		"privacy":
@@ -577,15 +581,34 @@ func _link_finish(page: Object, nonce: String, access_token: String) -> void:
 		_send(page, {"t": "link_done", "ok": false, "code": "expired"})
 		return
 	var user: Dictionary = await store.auth_user(access_token)
-	var gid := str(user.get("id", ""))
+	await _link_gid(app, page, str(user.get("id", "")))
+
+
+## Sign-in inside the app (Android Credential Manager, no browser): the app sends the Google ID token
+## and the raw nonce it hashed into it; Supabase turns them into the same Auth user as the website.
+func _link_native(app: Object, id_token: String, nonce: String) -> void:
+	if id_token == "" or id_token.length() > 8192 or nonce.length() > 128:
+		_send(app, {"t": "link_failed"})
+		return
+	var user: Dictionary = await store.google_id_token_user(id_token, nonce)
+	await _link_gid(app, null, str(user.get("id", "")))
+
+
+## Links the app's account to this Google (Supabase Auth) user, or hands the phone the account that
+## already has it. `page`: the sign-in web page to answer, or null for the in-app sign-in.
+func _link_gid(app: Object, page: Object, gid: String) -> void:
+	if not is_instance_valid(app) or app.account == "":
+		return
 	if gid == "":
-		_send(page, {"t": "link_done", "ok": false, "code": "auth_failed"})
+		if page != null:
+			_send(page, {"t": "link_done", "ok": false, "code": "auth_failed"})
 		_send(app, {"t": "link_failed"})
 		return
 	var owner: Dictionary = await store.find_player_by_google(gid)
 	if not owner.is_empty() and str(owner.id) != app.account:
 		if bool(owner.get("banned", false)):
-			_send(page, {"t": "link_done", "ok": false, "code": "banned"})
+			if page != null:
+				_send(page, {"t": "link_done", "ok": false, "code": "banned"})
 			_send(app, {"t": "link_failed", "code": "banned"})
 			return
 		# this Google account already has a game account: hand it to this phone with a new secret
@@ -598,7 +621,8 @@ func _link_finish(page: Object, nonce: String, access_token: String) -> void:
 	else:
 		await store.update_player(app.account, {"google_id": gid})
 		_send(app, {"t": "linked"})
-	_send(page, {"t": "link_done", "ok": true})
+	if page != null:
+		_send(page, {"t": "link_done", "ok": true})
 
 
 # --- account deletion (Google Play: in the app and on the website) ---
@@ -817,11 +841,41 @@ func record_match(results: Array, room: Object) -> void:
 			return f.status == "accepted" and accounts.has(str(f.b if f.a == account else f.a)))
 		var before: int = Progression.level_of(prog.xp)[0]
 		var gained := Progression.add_game(prog, r)
+		prog["dx"] = {"g": gid, "xp": gained, "at": int(Time.get_unix_time_from_system())}  # a rewarded ad can double it
 		var side := "mafia" if str(r.role) == "mafia" else "town"
 		var rank := Progression.rank_game(prog, r, r.get("group", accounts), int(r.get("players", accounts.size())), int(r.get("rounds", 0)),
 			avg.call(side), avg.call("town" if side == "mafia" else "mafia"))
 		var new: Array = Progression.check_achievements(prog)
 		await _save_progress(account, prog, new, before, gained, was, rank)
+
+## Rewarded ad watched after a match: that match's XP once more. Once per match, within 15 minutes,
+## at most AD_DOUBLES_PER_DAY a day (the app asks after the ad SDK reported the reward).
+const AD_DOUBLES_PER_DAY := 10
+
+func _ad_double(c: Object) -> void:
+	var p: Dictionary = await store.get_player(c.account)
+	if p.is_empty():
+		return
+	var prog := Progression.clean(p.get("progress"))
+	var dx: Dictionary = prog.get("dx") if prog.get("dx") is Dictionary else {}
+	var dd: Dictionary = prog.get("dd") if prog.get("dd") is Dictionary else {}
+	var today := Time.get_date_string_from_system(true)
+	if str(dd.get("day", "")) != today:
+		dd = {"day": today, "n": 0}
+	var xp := int(dx.get("xp", 0))
+	if xp <= 0 or int(Time.get_unix_time_from_system()) - int(dx.get("at", 0)) > 900 or int(dd.n) >= AD_DOUBLES_PER_DAY:
+		_send(c, {"t": "ad_double_done", "ok": false})
+		return
+	var was := _unlocks(prog)
+	var before: int = Progression.level_of(prog.xp)[0]
+	prog.xp = int(prog.xp) + xp
+	prog.erase("dx")
+	dd.n = int(dd.n) + 1
+	prog["dd"] = dd
+	var new: Array = Progression.check_achievements(prog)
+	await _save_progress(c.account, prog, new, before, xp, was)
+	_send(c, {"t": "ad_double_done", "ok": true, "xp": xp})
+
 
 ## +1 to a stat outside games (invites sent).
 func _bump(account: String, stat: String) -> void:

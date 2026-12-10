@@ -352,6 +352,28 @@ func auth_user(access_token: String) -> Dictionary:
 	return parsed if parsed is Dictionary and str(parsed.get("id", "")) != "" else {}
 
 
+## The Supabase Auth user for a Google ID token from the in-app sign-in (Android Credential Manager),
+## or {} if Google or Supabase refuse it. Same user as the website sign-in with that Google account.
+## Local tests (no Supabase) accept "test:<id>" tokens, and only when MAFIA_TEST_AUTH=1 is set.
+func google_id_token_user(id_token: String, nonce: String) -> Dictionary:
+	if not persistent():
+		if OS.get_environment("MAFIA_TEST_AUTH") == "1" and id_token.begins_with("test:"):
+			return {"id": id_token.trim_prefix("test:")}
+		return {}
+	var body := {"provider": "google", "id_token": id_token}
+	if nonce != "":
+		body["nonce"] = nonce
+	var res := await _raw(HTTPClient.METHOD_POST, "/auth/v1/token?grant_type=id_token", JSON.stringify(body).to_utf8_buffer(),
+		["Content-Type: application/json"], false)
+	if res[0] != 200:
+		return {}
+	var parsed: Variant = JSON.parse_string((res[1] as PackedByteArray).get_string_from_utf8())
+	if not parsed is Dictionary or not (parsed as Dictionary).get("user") is Dictionary:
+		return {}
+	var user: Dictionary = parsed.user
+	return user if str(user.get("id", "")) != "" else {}
+
+
 ## Removes the Supabase Auth user (the Google sign-in record with the e-mail address).
 func delete_auth_user(google_id: String) -> void:
 	if not persistent() or google_id == "":

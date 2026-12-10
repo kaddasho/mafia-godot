@@ -73,16 +73,11 @@ const FRAMES := {
 	"bronze": [["level", 2], "common"],
 	"silver": [["level", 5], "uncommon"],
 	"gold": [["level", 10], "rare"],
-	"blood_red": [["ach", "last_mafia"], "rare"],
-	"detective": [["ach", "master_detective"], "epic"],
 	"mafia_boss": [["ach", "master_deceiver"], "epic"],
-	"noir": [["level", 25], "epic"],
 	"elite": [["rank", 4], "epic"],
 	"crimson_godfather": [["ach", "king_of_deception"], "legendary"],
 	"golden_empire": [["rank", 5], "legendary"],
-	"brass_detective": [["ach", "sherlocks_legacy"], "legendary"],
 	"bloodline": [["ach", "untouchable"], "legendary"],
-	"shadow_king": [["ach", "master_manipulator"], "legendary"],
 	"immortal": [["ach", "wins_100"], "legendary"],
 	"underworld_crown": [["rank", 9], "legendary"],
 	"last_don": [["rank", 10], "legendary"],
@@ -100,7 +95,6 @@ const FRAMES := {
 	"casino_don": [["ach", "play_100"], "legendary"],
 	"emerald_serpents": [["ach", "wins_50"], "legendary"],
 	"ice_king": [["rank", 6], "epic"],
-	"eternal_sun": [["level", 50], "legendary"],
 	"crimson_devil": [["rank", 7], "legendary"],
 	"royal_crown": [["rank", 8], "legendary"],
 	"fire_throne": [["season", 9], "mythic"],
@@ -116,8 +110,20 @@ const FRAMES := {
 	"black_emerald": [["level", 38], "legendary"],
 	"black_rose": [["level", 44], "legendary"],
 	"dark_knight": [["level", 55], "legendary"],
-	"mafia_king": [["level", 60], "legendary"],
 	"hellfire": [["level", 70], "mythic"],
+	# role levels (2026): win N games as that role (stat won_as_<role>)
+	"mafia_1": [["won", "mafia", 5], "rare"],
+	"mafia_2": [["won", "mafia", 25], "epic"],
+	"mafia_3": [["won", "mafia", 75], "legendary"],
+	"detective_1": [["won", "detective", 5], "rare"],
+	"detective_2": [["won", "detective", 25], "epic"],
+	"detective_3": [["won", "detective", 75], "legendary"],
+	"doctor_1": [["won", "doctor", 5], "rare"],
+	"doctor_2": [["won", "doctor", 25], "epic"],
+	"doctor_3": [["won", "doctor", 75], "legendary"],
+	"citizen_1": [["won", "citizen", 5], "rare"],
+	"citizen_2": [["won", "citizen", 25], "epic"],
+	"citizen_3": [["won", "citizen", 75], "legendary"],
 	"eternal_legend": [["level", 90], "mythic"],
 }
 
@@ -231,6 +237,8 @@ static func _unlocked(rule: Array, p: Dictionary) -> bool:
 			return int(p.best_rank) >= int(rule[1])
 		"season":
 			return best_season_rank(p) >= int(rule[1])
+		"won":
+			return int(p.s.get("won_as_" + str(rule[1]), 0)) >= int(rule[2])
 		"all":
 			for id: String in ACHIEVEMENTS:
 				var def: Array = ACHIEVEMENTS[id]
