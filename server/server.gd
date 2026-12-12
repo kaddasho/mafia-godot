@@ -120,7 +120,7 @@ func _process(_delta: float) -> void:
 			WebSocketPeer.STATE_OPEN:
 				if not c.welcomed:
 					c.welcomed = true
-					_send(c.id, {"t": "welcome", "id": c.id, "token": c.token})
+					_send(c.id, {"t": "welcome", "id": c.id, "token": c.token, "news": _news()})
 				while c.ws.get_available_packet_count() > 0:
 					var pkt := c.ws.get_packet()
 					var text := c.ws.was_string_packet()
@@ -180,6 +180,7 @@ func _handle(c: Client, text: String) -> void:
 			created.lang = str(m.get("lang", ""))
 			created.pace = str(m.get("pace", "medium")) if Room.PACES.has(str(m.get("pace", ""))) else "medium"
 			created.open_talk = bool(m.get("openTalk", false))
+			created.extra_roles = bool(m.get("extraRoles", true))
 			err = _enter_room(c, created, player_name, m)
 		"join":
 			_leave(c, false)
@@ -223,6 +224,8 @@ func _handle(c: Client, text: String) -> void:
 				err = room.set_mafia(c.id, int(m.mafia))
 			elif m.has("openTalk"):
 				err = room.set_open_talk(c.id, bool(m.openTalk))
+			elif m.has("extraRoles"):
+				err = room.set_extra_roles(c.id, bool(m.extraRoles))
 			elif m.has("maxPlayers"):
 				err = room.set_max_players(c.id, int(m.maxPlayers))
 		"turn":
@@ -289,7 +292,7 @@ func _resume(c: Client, token: String) -> void:
 		c.allow_join = old.allow_join
 		_social.online[old.account] = c
 	_clients[c.id] = c
-	_send(c.id, {"t": "welcome", "id": c.id, "token": c.token, "resumed": true})
+	_send(c.id, {"t": "welcome", "id": c.id, "token": c.token, "resumed": true, "news": _news()})
 	room.reconnect_player(c.id)
 
 
@@ -321,11 +324,15 @@ func _enter_room(c: Client, room: Room, player_name: String, m: Dictionary) -> S
 	if country.length() != 2 or not country.is_valid_identifier():
 		country = ""
 	var avatar := clampi(int(m.get("avatar", 0)), 0, 15)
-	var err := room.add_player(c.id, player_name, gender, country, c.account, avatar, c.photo, _social.room_extra(c))
+	var extra: Dictionary = _social.room_extra(c).duplicate()
+	extra["roles"] = int(m.get("roles", 0))  # how many roles this app knows (old apps: the classic four)
+	var err := room.add_player(c.id, player_name, gender, country, c.account, avatar, c.photo, extra)
 	if err == "":
 		c.room_code = room.code
 		_social.room_changed(c)
 		_social.block_alert(c, room)
+		if bool(_social.room_extra(c).get("pro", false)):  # a Pro player's entrance: everyone sees it
+			room.announce({"t": "pro_enter", "name": player_name, "frame": str(_social.room_extra(c).get("frame", "")), "account": c.account})
 	elif room.is_empty():
 		_rooms.erase(room.code)
 	return err
@@ -368,3 +375,15 @@ func _clean_name(m: Dictionary) -> String:
 	if n == "":
 		n = "%s %d" % [DEFAULT_NAMES.get(str(m.get("lang", "en")), "Player"), randi_range(10, 99)]
 	return n
+
+
+## The news strip on the players' home screen, from the NEWS setting on the host (no new version
+## needed): JSON like {"id": "2026-12-a", "ar": "...", "en": "..."}; empty or invalid = no strip.
+func _news() -> Dictionary:
+	var raw := OS.get_environment("NEWS").strip_edges()
+	if raw == "":
+		return {}
+	var parsed: Variant = JSON.parse_string(raw)
+	if typeof(parsed) != TYPE_DICTIONARY or str((parsed as Dictionary).get("id", "")) == "":
+		return {}
+	return parsed

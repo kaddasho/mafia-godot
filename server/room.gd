@@ -19,7 +19,11 @@ const PACES := {
 	"medium": {"night": 45000, "day": 180000, "vote": 45000, "turn": 30000},
 	"long": {"night": 60000, "day": 300000, "vote": 60000, "turn": 45000},
 }
-const NIGHT_ROLES: Array[String] = ["mafia", "doctor", "detective"]
+const NIGHT_ROLES: Array[String] = ["mafia", "doctor", "detective", "sniper", "silencer"]
+const MAFIA_TEAM: Array[String] = ["mafia", "silencer"]
+## Extra roles: they join from these room sizes, and only when every player's app knows them.
+const EXTRA_FROM := {"mayor": 8, "sniper": 9, "silencer": 10}
+const ROLES_LEVEL := 2  # what an app sends as "roles" once it knows the sniper, mayor and silencer
 const TALK_PHASES: Array[String] = ["night", "day", "vote", "result"]
 const BOT_WAIT_MS := 20000  # quick play: bots fill the room when it stays short of players this long
 const BOT_TARGET := 7  # quick play: seats filled up to this many with bots
@@ -49,6 +53,7 @@ var _bot_seq: int = 0
 var pace: String = "medium"
 var mafia_count: int = 0  # 0 = automatic
 var open_talk: bool = false  # discussion without a time limit; the host moves it on to the vote
+var extra_roles: bool = true  # sniper / mayor / silencer in bigger rooms
 var phase: String = "lobby"
 var deadline: int = 0
 var auto_start_at: int = 0
@@ -82,6 +87,9 @@ var game_id: String = ""
 var _kills: Dictionary = {}  # mafia player id -> night kills they voted for that went through
 var _voted_against: Dictionary = {}  # player id -> votes received over the whole game
 var _healed: Dictionary = {}  # player id -> the doctor protected them at least once
+var _bullets: Dictionary = {}  # sniper id -> true once the one bullet is fired
+var silenced: String = ""  # player who can't talk in this day / vote / result
+var _last_silenced: String = ""  # the silencer can't pick the same player two nights in a row
 
 
 func _init(room_code: String, room_name: String, public: bool, max_count: int, send: Callable) -> void:
@@ -129,7 +137,7 @@ func is_open() -> bool:
 ## One line of the public room list.
 func summary() -> Dictionary:
 	return {"code": code, "name": name, "players": players.size(), "max": max_players,
-		"lang": lang, "pace": pace, "mafia": mafia_count, "openTalk": open_talk}
+		"lang": lang, "pace": pace, "mafia": mafia_count, "openTalk": open_talk, "extraRoles": extra_roles}
 
 
 # --- lobby ---
@@ -141,10 +149,13 @@ func add_player(id: String, player_name: String, gender: String = "", country: S
 		_remove_bot(_bot_ids()[-1])
 	var p := {"id": id, "name": player_name, "gender": gender, "country": country, "account": account, "avatar": avatar, "photo": photo,
 		"ready": false, "connected": true, "alive": true, "role": "", "gone": false, "drop_at": 0,
-		"level": int(extra.get("level", 0)), "frame": str(extra.get("frame", "")), "title": str(extra.get("title", ""))}
+		"level": int(extra.get("level", 0)), "frame": str(extra.get("frame", "")), "title": str(extra.get("title", "")),
+		"pro": bool(extra.get("pro", false)), "ring": str(extra.get("ring", "")), "bubble": str(extra.get("bubble", "")),
+		"roles": int(extra.get("roles", 0))}
 	if bool(extra.get("bot", false)):
 		p.bot = true
 		p.ready = true
+		p.roles = ROLES_LEVEL
 	if phase != "lobby":
 		# a game is running: wait for the next round instead of joining it
 		waiting.append(p)
@@ -241,6 +252,19 @@ func set_mafia(by: String, value: int) -> String:
 	return ""
 
 
+func set_extra_roles(by: String, value: bool) -> String:
+	var err := _host_lobby(by)
+	if err != "":
+		return err
+	extra_roles = value
+	broadcast()
+	return ""
+
+
+static func is_mafia(role: String) -> bool:
+	return MAFIA_TEAM.has(role)
+
+
 func set_open_talk(by: String, value: bool) -> String:
 	var err := _host_lobby(by)
 	if err != "":
@@ -303,10 +327,10 @@ func chat(id: String, text: String) -> String:
 	if now - int(_last_chat.get(id, 0)) < CHAT_GAP_MS:
 		return ""  # too fast: silently dropped
 	var targets := voice_targets(id)
-	if targets.is_empty() and TALK_PHASES.has(phase) and (not p.alive or (phase == "night" and p.role != "mafia")):
+	if targets.is_empty() and TALK_PHASES.has(phase) and (not p.alive or (phase == "night" and not is_mafia(p.role)) or p.id == silenced):
 		return "cant_talk_now"
 	_last_chat[id] = now
-	var line := {"t": "chat", "from": id, "name": p.name, "text": text, "team": phase == "night"}
+	var line := {"t": "chat", "from": id, "name": p.name, "text": text, "team": phase == "night", "bubble": str(p.get("bubble", ""))}
 	_send.call(id, line)
 	for t in targets:
 		_send.call(t, line)
@@ -345,12 +369,14 @@ func voice_targets(speaker_id: String) -> Array[String]:
 	var in_game := TALK_PHASES.has(phase)
 	if in_game and not s.alive:
 		return out
-	if phase == "night" and s.role != "mafia":
+	if phase == "night" and not is_mafia(s.role):
+		return out
+	if in_game and speaker_id == silenced:
 		return out
 	for p in players:
 		if p.id == speaker_id or not p.connected:
 			continue
-		if phase == "night" and not (p.alive and p.role == "mafia"):
+		if phase == "night" and not (p.alive and is_mafia(p.role)):
 			continue
 		out.append(p.id)
 	return out
@@ -386,10 +412,19 @@ func act(id: String, target: String) -> String:
 	var p := find(id)
 	if p.is_empty() or not p.alive or not NIGHT_ROLES.has(p.role):
 		return "not_allowed"
+	if p.role == "sniper" and _bullets.has(id):
+		return "not_allowed"
+	if target == "" and p.role == "sniper":  # the sniper holds his bullet tonight
+		night_actions[id] = ""
+		if not _maybe_advance_early():
+			broadcast()
+		return ""
 	var t := find(target)
 	if t.is_empty() or not t.alive:
 		return "bad_target"
-	if (p.role == "mafia" and t.role == "mafia") or (p.role == "detective" and target == id):
+	if (is_mafia(p.role) and is_mafia(t.role)) or (p.role in ["detective", "sniper"] and target == id):
+		return "bad_target"
+	if p.role == "silencer" and not silencer_kills(p) and (target == _last_silenced or target == id):
 		return "bad_target"
 	night_actions[id] = target
 	if not _maybe_advance_early():
@@ -514,6 +549,9 @@ func _begin_game() -> void:
 	_kills = {}
 	_voted_against = {}
 	_healed = {}
+	_bullets = {}
+	silenced = ""
+	_last_silenced = ""
 	game_id = "%s-%d" % [code, now_ms()]
 	var roles := _role_list(players.size())
 	roles.shuffle()
@@ -527,11 +565,18 @@ func _role_list(n: int) -> Array[String]:
 	var mafia := 1 if n < 6 else (2 if n < 9 else (3 if n < 13 else 4))
 	if mafia_count > 0:
 		mafia = mini(mafia_count, max_mafia(n))
+	var extra := extra_roles and players.all(func(p: Dictionary) -> bool: return int(p.get("roles", 0)) >= ROLES_LEVEL)
 	var roles: Array[String] = []
 	for i in mafia:
 		roles.append("mafia")
+	if extra and n >= EXTRA_FROM.silencer and mafia >= 2:
+		roles[mafia - 1] = "silencer"  # takes a mafia seat: the balance stays the same
 	roles.append("detective")
 	roles.append("doctor")
+	if extra and n >= EXTRA_FROM.sniper:
+		roles.append("sniper")
+	if extra and n >= EXTRA_FROM.mayor:
+		roles.append("mayor")
 	while roles.size() < n:
 		roles.append("citizen")
 	return roles
@@ -545,6 +590,7 @@ func _enter(new_phase: String, ms: int) -> void:
 		"night":
 			round_no += 1
 			night_actions.clear()
+			silenced = ""
 		"day":
 			day_skips.clear()
 			if open_talk:
@@ -589,7 +635,7 @@ func _maybe_advance_early() -> bool:
 			continue
 		match phase:
 			"night":
-				if NIGHT_ROLES.has(p.role) and not night_actions.has(p.id):
+				if acts_tonight(p) and not night_actions.has(p.id):
 					return false
 			"day":
 				if not day_skips.has(p.id):
@@ -606,6 +652,8 @@ func _maybe_advance_early() -> bool:
 func _resolve_night() -> void:
 	var mafia_votes := {}
 	var heal := ""
+	var shots := {}  # sniper id -> target
+	var hush := ""
 	for actor_id: String in night_actions:
 		var actor := find(actor_id)
 		if actor.is_empty() or not actor.alive:
@@ -614,41 +662,83 @@ func _resolve_night() -> void:
 		match actor.role:
 			"mafia":
 				mafia_votes[target] = int(mafia_votes.get(target, 0)) + 1
+			"silencer":
+				if silencer_kills(actor):
+					mafia_votes[target] = int(mafia_votes.get(target, 0)) + 1
+				else:
+					hush = target
 			"doctor":
 				heal = target
 			"detective":
 				if not checks.has(actor_id):
 					checks[actor_id] = []
-				checks[actor_id].append({"target": target, "round": round_no, "mafia": find(target).role == "mafia"})
+				checks[actor_id].append({"target": target, "round": round_no, "mafia": is_mafia(find(target).role)})
+			"sniper":
+				if target != "":
+					shots[actor_id] = target
+					_bullets[actor_id] = true
 
 	# Split mafia votes: pick one of the most-voted targets at random.
 	var victim := ""
 	var top: Array = _most_voted(mafia_votes)
 	if not top.is_empty():
 		victim = top.pick_random()
-	last_night = {"round": round_no, "killed": "", "saved": false}
+	last_night = {"round": round_no, "killed": "", "saved": false, "shot": "", "sniperOut": "", "silenced": ""}
+	if heal != "" and (victim != "" or not shots.is_empty()):
+		_healed[heal] = true
 	if victim != "":
-		if heal != "":
-			_healed[heal] = true
 		if victim == heal:
 			last_night.saved = true
 		else:
 			find(victim).alive = false
 			last_night.killed = victim
 			for actor_id: String in night_actions:  # the mafia who chose this victim get the kill
-				if night_actions[actor_id] == victim and find(actor_id).get("role", "") == "mafia":
+				if night_actions[actor_id] == victim and is_mafia(find(actor_id).get("role", "")):
 					_kills[actor_id] = int(_kills.get(actor_id, 0)) + 1
+	for sniper_id: String in shots:
+		var target: String = shots[sniper_id]
+		var hit := find(target)
+		if hit.is_empty():
+			continue
+		if target == heal:
+			last_night.saved = true
+		elif hit.alive:
+			hit.alive = false
+			last_night.shot = target
+			if is_mafia(hit.role):
+				_kills[sniper_id] = int(_kills.get(sniper_id, 0)) + 1
+		if not is_mafia(hit.role):  # an innocent shot: the sniper pays for it
+			find(sniper_id).alive = false
+			last_night.sniperOut = sniper_id
+	silenced = ""
+	if hush != "" and find(hush).get("alive", false):
+		silenced = hush
+		last_night.silenced = hush
+	_last_silenced = hush
 	if not _check_win():
 		_enter("day", _ms("day"))
+
+
+## Does this player have a night move tonight (the sniper only while he has his bullet).
+func acts_tonight(p: Dictionary) -> bool:
+	if not NIGHT_ROLES.has(p.role):
+		return false
+	return not (p.role == "sniper" and _bullets.has(p.id))
+
+
+## The silencer kills instead of silencing once no other mafia is left alive.
+func silencer_kills(p: Dictionary) -> bool:
+	return p.role == "silencer" and not players.any(func(q: Dictionary) -> bool: return q.alive and q.role == "mafia")
 
 
 func _resolve_vote() -> void:
 	var tally := {}
 	for voter: String in votes:
 		var target: String = votes[voter]
-		tally[target] = int(tally.get(target, 0)) + 1
+		var weight := 2 if find(voter).get("role", "") == "mayor" else 1
+		tally[target] = int(tally.get(target, 0)) + weight
 		if target != "":
-			_voted_against[target] = int(_voted_against.get(target, 0)) + 1
+			_voted_against[target] = int(_voted_against.get(target, 0)) + weight
 	# Nobody leaves on a tie, or when "skip" wins.
 	var out := ""
 	var top: Array = _most_voted(tally)
@@ -680,7 +770,7 @@ func _check_win() -> bool:
 	var town := 0
 	for p in players:
 		if p.alive:
-			if p.role == "mafia":
+			if is_mafia(p.role):
 				mafia += 1
 			else:
 				town += 1
@@ -699,8 +789,8 @@ func _check_win() -> bool:
 ## One entry per player still in the room at the end (players who left are not counted).
 func game_results() -> Array:
 	var out := []
-	var alive_mafia := players.filter(func(p: Dictionary) -> bool: return p.alive and p.role == "mafia").size()
-	var total_mafia := players.filter(func(p: Dictionary) -> bool: return p.role == "mafia").size()
+	var alive_mafia := players.filter(func(p: Dictionary) -> bool: return p.alive and is_mafia(p.role)).size()
+	var total_mafia := players.filter(func(p: Dictionary) -> bool: return is_mafia(p.role)).size()
 	var accounts := []  # signed-in players of this game, sorted: the "group" for anti-farming
 	for p in players:
 		if str(p.get("account", "")) != "" and not accounts.has(p.account):
@@ -709,9 +799,9 @@ func game_results() -> Array:
 	for p in players:
 		if p.gone or str(p.get("account", "")) == "":
 			continue
-		var team := "mafia" if p.role == "mafia" else "town"
+		var team := "mafia" if is_mafia(p.role) else "town"
 		var team_alive := players.all(func(q: Dictionary) -> bool:
-			return q.alive or (q.role == "mafia") != (team == "mafia"))
+			return q.alive or is_mafia(q.role) != (team == "mafia"))
 		var correct := 0
 		var found := {}
 		for c: Dictionary in checks.get(p.id, []):
@@ -719,12 +809,12 @@ func game_results() -> Array:
 				correct += 1
 				found[c.target] = true
 		var team_left := players.filter(func(q: Dictionary) -> bool:
-			return q.alive and not q.gone and (q.role == "mafia") == (team == "mafia")).size()
+			return q.alive and not q.gone and is_mafia(q.role) == (team == "mafia")).size()
 		out.append({"account": p.account, "role": p.role, "won": winner == team, "survived": p.alive,
 			"team_all_alive": team_alive, "kills": int(_kills.get(p.id, 0)),
 			"voted_against": int(_voted_against.get(p.id, 0)), "correct_checks": correct,
 			"all_mafia_found": total_mafia > 0 and found.size() >= total_mafia,
-			"last_mafia": p.role == "mafia" and p.alive and alive_mafia == 1,
+			"last_mafia": is_mafia(p.role) and p.alive and alive_mafia == 1,
 			"last_standing": winner == team and p.alive and team_left == 1,
 			"healed": bool(_healed.get(p.id, false)), "big_game": players.size() >= 8,
 			"players": maxi(accounts.size(), players.filter(func(q: Dictionary) -> bool: return not q.gone).size()),
@@ -732,14 +822,32 @@ func game_results() -> Array:
 	return out
 
 
+## Sends one message to everyone in the room (gifts, a Pro player coming in).
+func announce(m: Dictionary) -> void:
+	for p in players + waiting:
+		if bool(p.get("connected", true)) and not bool(p.get("bot", false)):
+			_send.call(p.id, m)
+
+
+## The seat (or waiting place) of an account, {} if not here.
+func player_by_account(account: String) -> Dictionary:
+	for p in players + waiting:
+		if str(p.get("account", "")) == account and not bool(p.get("bot", false)):
+			return p
+	return {}
+
+
 ## A player's level / frame / title changed (after a game or when they equip): seats update.
-func set_progress(account: String, level: int, frame: String, title: String) -> void:
+func set_progress(account: String, level: int, frame: String, title: String, pro: bool = false, worn: Dictionary = {}) -> void:
 	var changed := false
 	for p in players + waiting:
 		if str(p.get("account", "")) == account:
+			p["ring"] = str(worn.get("ring", ""))
+			p["bubble"] = str(worn.get("bubble", ""))
 			p.level = level
 			p.frame = frame
 			p.title = title
+			p.pro = pro
 			changed = true
 	if changed:
 		broadcast()
@@ -802,7 +910,7 @@ func view_for(me: Dictionary) -> Dictionary:
 	var list := []
 	for p in players:
 		var visible: bool = phase == "ended" or p.id == me.id or not p.alive \
-				or (me.role == "mafia" and p.role == "mafia")
+				or (is_mafia(me.role) and is_mafia(p.role))
 		list.append({
 			"id": p.id,
 			"name": p.name,
@@ -818,7 +926,11 @@ func view_for(me: Dictionary) -> Dictionary:
 			"level": int(p.get("level", 0)),
 			"frame": str(p.get("frame", "")),
 			"title": str(p.get("title", "")),
+			"pro": bool(p.get("pro", false)),  # Pro players: badge and gold name
+			"ring": str(p.get("ring", "")),  # shop: talking ring colour
+			"bubble": str(p.get("bubble", "")),  # shop: chat line style
 			"alive": p.alive,
+			"silenced": p.id == silenced,
 			"role": p.role if visible and p.role != "" else null,
 		})
 
@@ -831,10 +943,16 @@ func view_for(me: Dictionary) -> Dictionary:
 		"skipped": day_skips.has(me.id),
 		"checks": checks.get(me.id, []),
 	}
-	if me.role == "mafia" and phase == "night":
+	if me.role == "sniper":
+		you["bullet"] = not _bullets.has(me.id)
+	if me.role == "silencer":
+		you["silencerKills"] = silencer_kills(me)
+		you["lastSilenced"] = _last_silenced
+	if is_mafia(me.role) and phase == "night":
 		var team := {}
 		for actor_id: String in night_actions:
-			if find(actor_id).role == "mafia":
+			var actor := find(actor_id)
+			if actor.role == "mafia" or silencer_kills(actor):
 				team[actor_id] = night_actions[actor_id]
 		you["mafiaTargets"] = team
 
@@ -847,6 +965,8 @@ func view_for(me: Dictionary) -> Dictionary:
 		"mafia": mafia_count,
 		"mafiaMax": max_mafia(players.size()),
 		"openTalk": open_talk,
+		"extraRoles": extra_roles,
+		"silenced": silenced,
 		"max": max_players,
 		"phase": phase,
 		"round": round_no,
@@ -995,18 +1115,25 @@ func _bot_act(b: Dictionary) -> void:
 	match phase:
 		"night":
 			match b.role:
-				"mafia":
-					var town := others.filter(func(q: Dictionary) -> bool: return q.role != "mafia")
+				"mafia", "silencer":
+					var town := others.filter(func(q: Dictionary) -> bool: return not is_mafia(q.role))
+					if b.role == "silencer" and not silencer_kills(b):
+						town = town.filter(func(q: Dictionary) -> bool: return q.id != _last_silenced)
 					if town.is_empty():
 						return
 					var target: String = town.pick_random().id
+					if b.role == "silencer" and not silencer_kills(b):
+						act(b.id, target)
+						return
 					for q in players:  # follow the other mafia's pick most of the time
-						if q.role == "mafia" and q.id != b.id and night_actions.has(q.id) and randf() < 0.8:
+						if is_mafia(q.role) and q.id != b.id and night_actions.has(q.id) and randf() < 0.8:
 							target = night_actions[q.id]
 							break
 					act(b.id, target)
 				"doctor":
 					act(b.id, b.id if randf() < 0.3 else others.pick_random().id)
+				"sniper":  # rarely shoots, and not on the first night
+					act(b.id, others.pick_random().id if round_no > 1 and randf() < 0.25 else "")
 				"detective":
 					var seen := (checks.get(b.id, []) as Array).map(func(c: Dictionary) -> String: return str(c.target))
 					var fresh := others.filter(func(q: Dictionary) -> bool: return not seen.has(q.id))
@@ -1023,19 +1150,19 @@ func _bot_vote(b: Dictionary, others: Array) -> String:
 			var t := find(str(c.target))
 			if bool(c.get("mafia", false)) and not t.is_empty() and t.alive:
 				return t.id
-	var pool := others if b.role != "mafia" else others.filter(func(q: Dictionary) -> bool: return q.role != "mafia")
+	var pool := others if not is_mafia(b.role) else others.filter(func(q: Dictionary) -> bool: return not is_mafia(q.role))
 	if pool.is_empty():
 		return ""
 	var tally := {}
 	for v: String in votes.values():
 		if v != "" and v != b.id and pool.any(func(q: Dictionary) -> bool: return q.id == v):
 			tally[v] = int(tally.get(v, 0)) + 1
-	if not tally.is_empty() and randf() < (0.65 if b.role == "mafia" else 0.55):
+	if not tally.is_empty() and randf() < (0.65 if is_mafia(b.role) else 0.55):
 		var best := ""
 		for k: String in tally:
 			if best == "" or tally[k] > tally[best]:
 				best = k
 		return best
-	if b.role != "mafia" and randf() < 0.15:
+	if not is_mafia(b.role) and randf() < 0.15:
 		return ""  # skip
 	return pool.pick_random().id

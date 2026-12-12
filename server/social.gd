@@ -30,7 +30,8 @@ var _new_accounts: Array = []  # creation times (ms) of accounts made in the las
 func handles(t: String) -> bool:
 	return t in ["auth", "friends", "search", "friend_request", "friend_respond", "friend_remove", "msg_send", "msg_history",
 		"invite", "photo_set", "photo_remove", "photo_get", "img_send", "img_get", "block", "unblock", "report",
-		"report_msg", "link_start", "link_finish", "link_native", "ad_double", "account_delete", "privacy", "join_friend", "join_answer", "host_answer", "invite_answer", "equip", "leaderboard"]
+		"report_msg", "link_start", "link_finish", "link_native", "ad_double", "account_delete", "privacy", "join_friend", "join_answer", "host_answer", "invite_answer", "equip", "leaderboard",
+		"daily_claim", "pro_verify", "pro_double", "referral", "pro_gift", "gift_send", "shop_buy", "shop_wear"]
 
 
 func handle(c: Object, m: Dictionary) -> void:
@@ -83,6 +84,22 @@ func handle(c: Object, m: Dictionary) -> void:
 			_link_start(c, str(m.get("nonce", "")))
 		"ad_double":
 			await _ad_double(c)
+		"pro_double":
+			await _ad_double(c, true)
+		"daily_claim":
+			await _daily_claim(c)
+		"pro_verify":
+			await _pro_verify(c, str(m.get("json", "")), str(m.get("sig", "")))
+		"referral":
+			await _referral(c, str(m.get("from", "")).to_lower())
+		"pro_gift":
+			await _pro_gift(c, str(m.get("to", "")).to_lower())
+		"shop_buy":
+			await _shop_buy(c, str(m.get("item", "")))
+		"shop_wear":
+			await _shop_wear(c, str(m.get("kind", "")), str(m.get("item", "")))
+		"gift_send":
+			await _gift_send(c, str(m.get("to", "")).to_lower(), str(m.get("gift", "")), bool(m.get("free", false)), bool(m.get("room", false)))
 		"link_native":
 			await _link_native(c, str(m.get("id_token", "")), str(m.get("nonce", "")))
 		"account_delete":
@@ -187,13 +204,14 @@ func _auth(c: Object, m: Dictionary) -> void:
 		"country": str(p.get("country", "")) if p.get("country") != null else "", "avatar": clampi(int(m.get("avatar", 0)), 0, 15)}
 	var prog := Progression.clean(p.get("progress"))
 	var sum := Progression.summary(prog)
-	c.progress = {"level": sum.level, "frame": sum.frame, "title": sum.title}
+	c.progress = {"level": sum.level, "frame": sum.frame, "title": sum.title, "pro": sum.pro,
+		"ring": str(sum.eq.get("ring", "")), "bubble": str(sum.eq.get("bubble", ""))}
 	c.account = id
 	c.photo = str(p.get("photo", "")) if p.get("photo") != null else ""
 	online[id] = c
 	_send(c, {"t": "me", "id": id, "name": p.name, "tag": int(p.tag), "photo": c.photo, "persistent": store.persistent(),
 		"gender": c.profile.gender, "country": c.profile.country, "progress": sum,
-		"google": str(p.get("google_id", "")) not in ["", "<null>"]})
+		"google": str(p.get("google_id", "")) not in ["", "<null>"], "admin": is_admin(id)})
 	await send_friends(c)
 	await _tell_friends(id)
 
@@ -308,7 +326,7 @@ func _are_friends(x: String, y: String) -> bool:
 func _msg_send(c: Object, to: String, body: String, ref: String = "") -> void:
 	var me: String = c.account
 	body = body.strip_edges().left(MSG_MAX)
-	if body == "":
+	if body == "" or body.begins_with(GIFT_MARK):  # gifts only through gift_send
 		return
 	var friends: bool = await _are_friends(me, to)
 	if not friends:
@@ -822,7 +840,7 @@ func record_match(results: Array, room: Object) -> void:
 	var sums := {"mafia": [0.0, 0], "town": [0.0, 0]}
 	for r: Dictionary in results:
 		if progs.has(str(r.account)):
-			var side := "mafia" if str(r.role) == "mafia" else "town"
+			var side := "mafia" if str(r.role) in ["mafia", "silencer"] else "town"
 			sums[side][0] += float(progs[str(r.account)].rp)
 			sums[side][1] += 1
 	var avg := func(side: String) -> float:
@@ -842,17 +860,18 @@ func record_match(results: Array, room: Object) -> void:
 		var before: int = Progression.level_of(prog.xp)[0]
 		var gained := Progression.add_game(prog, r)
 		prog["dx"] = {"g": gid, "xp": gained, "at": int(Time.get_unix_time_from_system())}  # a rewarded ad can double it
-		var side := "mafia" if str(r.role) == "mafia" else "town"
+		var side := "mafia" if str(r.role) in ["mafia", "silencer"] else "town"
 		var rank := Progression.rank_game(prog, r, r.get("group", accounts), int(r.get("players", accounts.size())), int(r.get("rounds", 0)),
 			avg.call(side), avg.call("town" if side == "mafia" else "mafia"))
 		var new: Array = Progression.check_achievements(prog)
 		await _save_progress(account, prog, new, before, gained, was, rank)
+		await _referral_check(account, prog)
 
 ## Rewarded ad watched after a match: that match's XP once more. Once per match, within 15 minutes,
 ## at most AD_DOUBLES_PER_DAY a day (the app asks after the ad SDK reported the reward).
 const AD_DOUBLES_PER_DAY := 10
 
-func _ad_double(c: Object) -> void:
+func _ad_double(c: Object, pro: bool = false) -> void:
 	var p: Dictionary = await store.get_player(c.account)
 	if p.is_empty():
 		return
@@ -863,6 +882,8 @@ func _ad_double(c: Object) -> void:
 	if str(dd.get("day", "")) != today:
 		dd = {"day": today, "n": 0}
 	var xp := int(dx.get("xp", 0))
+	if pro and not prog.pro:
+		xp = 0  # "double without an ad" is for Pro only
 	if xp <= 0 or int(Time.get_unix_time_from_system()) - int(dx.get("at", 0)) > 900 or int(dd.n) >= AD_DOUBLES_PER_DAY:
 		_send(c, {"t": "ad_double_done", "ok": false})
 		return
@@ -875,6 +896,238 @@ func _ad_double(c: Object) -> void:
 	var new: Array = Progression.check_achievements(prog)
 	await _save_progress(c.account, prog, new, before, xp, was)
 	_send(c, {"t": "ad_double_done", "ok": true, "xp": xp})
+
+
+## Daily reward: once per (UTC) day; coming back the next day grows the streak (day 1..7, then again).
+func _daily_claim(c: Object) -> void:
+	var p: Dictionary = await store.get_player(c.account)
+	if p.is_empty():
+		return
+	var prog := Progression.clean(p.get("progress"))
+	var st := Progression.daily_state(prog)
+	if not bool(st.ready):
+		_send(c, {"t": "daily_done", "ok": false})
+		return
+	var was := _unlocks(prog)
+	var before: int = Progression.level_of(prog.xp)[0]
+	prog["dl"] = {"day": Progression.today(), "streak": int(st.streak)}
+	prog.xp = int(prog.xp) + int(st.xp)
+	var new: Array = Progression.check_achievements(prog)
+	await _save_progress(c.account, prog, new, before, int(st.xp), was)
+	_send(c, {"t": "daily_done", "ok": true, "xp": int(st.xp), "day": int(st.day), "streak": int(st.streak)})
+
+
+## Pro bought in Google Play: the purchase (Google's JSON and its signature) is checked with the
+## app's Play licence key (env PLAY_LICENSE_KEY, base64 from Play Console > Monetization setup),
+## must be this app's "pro" product, paid, and made from this account. Then Pro is kept for good.
+const PRO_PRODUCT := "pro"
+const PRO_GIFT_PRODUCT := "pro_gift"  # Pro bought for a friend (consumable: can be bought again)
+const PACKAGE := "com.oday.mafianight"
+
+func _pro_verify(c: Object, json_text: String, sig: String) -> void:
+	var data: Variant = JSON.parse_string(json_text) if json_text != "" else null
+	var product := str(data.get("productId", "")) if data is Dictionary else ""
+	var ok := _purchase_valid(json_text, sig, c.account, product)
+	if ok != "":
+		push_warning("purchase refused (%s) for %s" % [ok, c.account])
+		_send(c, {"t": "pro_done", "ok": false, "why": ok, "product": product})
+		return
+	var token := str(data.get("purchaseToken", ""))
+	var order := str(data.get("orderId", token))
+	var p: Dictionary = await store.get_player(c.account)
+	if p.is_empty():
+		return
+	var prog := Progression.clean(p.get("progress"))
+	var reply := {"t": "pro_done", "ok": true, "token": token, "product": product, "consume": product != PRO_PRODUCT}
+	if prog.ord.has(order):
+		_send(c, reply)  # counted before (the app asks again until it could consume it)
+		return
+	var was := _unlocks(prog)
+	var before: int = Progression.level_of(prog.xp)[0]
+	match product:
+		PRO_PRODUCT:
+			prog.pro = true
+			prog["po"] = order
+		PRO_GIFT_PRODUCT:
+			# Pro bought for a friend: the friend's id rides in the purchase (obfuscatedProfileId)
+			var to := str(data.get("obfuscatedProfileId", "")).to_lower()
+			if not _valid_id(to) or to == c.account or (await store.get_player(to)).is_empty():
+				_send(c, {"t": "pro_done", "ok": false, "why": "no_friend", "product": product})
+				return
+			await _make_pro(to, "bought:" + c.account, str(c.profile.get("name", "")))
+			reply["to"] = to
+		_:
+			prog.coins = int(prog.coins) + int(Progression.COIN_PACKS[product])
+			reply["coins"] = prog.coins
+	prog.ord.append(order)
+	prog.ord = prog.ord.slice(-100)
+	await _save_progress(c.account, prog, [], before, 0, was)
+	_send(c, reply)
+
+
+## Makes `to` Pro (a gift) and tells them.
+func _make_pro(to: String, why: String, from_name: String) -> void:
+	var p: Dictionary = await store.get_player(to)
+	if p.is_empty():
+		return
+	var prog := Progression.clean(p.get("progress"))
+	if prog.pro:
+		return
+	var was := _unlocks(prog)
+	prog.pro = true
+	prog["po"] = why
+	await _save_progress(to, prog, [], Progression.level_of(prog.xp)[0], 0, was)
+	var friend: Object = online.get(to)
+	if friend != null:
+		_send(friend, {"t": "pro_gifted", "from": from_name})
+
+
+## A gift in a chat: costs coins (or today's free rose), the friend gets XP, and it shows in the chat.
+const GIFT_MARK := "🎁gift:"
+
+func _gift_send(c: Object, to: String, gift: String, free: bool, in_room: bool = false) -> void:
+	# in a game room: to anyone at the same table, and everyone there sees it; else: a friend, in the chat
+	var room: Object = server.room_of(c) if in_room else null
+	var ok_target := false
+	if Progression.GIFTS.has(gift) and _valid_id(to) and to != c.account:
+		if in_room:
+			ok_target = room != null and not room.player_by_account(to).is_empty()
+		else:
+			ok_target = await _are_friends(c.account, to)
+	if not ok_target:
+		_send(c, {"t": "gift_done", "ok": false, "why": "bad"})
+		return
+	var p: Dictionary = await store.get_player(c.account)
+	var prog := Progression.clean(p.get("progress"))
+	var fg: Dictionary = prog.get("fg") if prog.get("fg") is Dictionary else {}
+	var cost: int = int(Progression.GIFTS[gift][0])
+	if free:
+		if gift != Progression.FREE_GIFT or str(fg.get("day", "")) == Progression.today():
+			_send(c, {"t": "gift_done", "ok": false, "why": "free_used"})
+			return
+		prog["fg"] = {"day": Progression.today()}
+	elif int(prog.coins) < cost:
+		_send(c, {"t": "gift_done", "ok": false, "why": "coins"})
+		return
+	else:
+		prog.coins = int(prog.coins) - cost
+	await _save_progress(c.account, prog, [], Progression.level_of(prog.xp)[0], 0)
+	# the friend gets the XP
+	var xp: int = int(Progression.GIFTS[gift][1])
+	var fp: Dictionary = await store.get_player(to)
+	if not fp.is_empty():
+		var fprog := Progression.clean(fp.get("progress"))
+		var was := _unlocks(fprog)
+		var before: int = Progression.level_of(fprog.xp)[0]
+		fprog.xp = int(fprog.xp) + xp
+		fprog.s["gifts_got"] = int(fprog.s.get("gifts_got", 0)) + 1
+		var new: Array = Progression.check_achievements(fprog)
+		await _save_progress(to, fprog, new, before, xp, was)
+	var target: Object = online.get(to)
+	if in_room:
+		var to_seat: Dictionary = room.player_by_account(to)
+		var from_seat: Dictionary = room.player_by_account(c.account)
+		room.announce({"t": "room_gift", "gift": gift, "xp": xp, "from": c.account, "to": to,
+			"from_name": str(from_seat.get("name", c.profile.get("name", ""))), "to_name": str(to_seat.get("name", ""))})
+	else:
+		var row: Dictionary = await store.add_message(c.account, to, GIFT_MARK + gift)
+		var out := {"t": "msg", "m": _public_msg(row)}
+		_send(c, out)
+		if target != null:
+			_send(target, out)
+	if target != null:
+		_send(target, {"t": "gift_got", "gift": gift, "xp": xp, "from": str(c.profile.get("name", "")), "room": in_room})
+	_send(c, {"t": "gift_done", "ok": true, "gift": gift, "coins": prog.coins, "free": free})
+
+
+## The game's owner (env PRO_ADMINS: account ids, comma separated) can give Pro to friends for free.
+static func is_admin(account: String) -> bool:
+	return account != "" and account in OS.get_environment("PRO_ADMINS").to_lower().replace(" ", "").split(",", false)
+
+
+func _pro_gift(c: Object, to: String) -> void:
+	if not is_admin(c.account) or not _valid_id(to):
+		_err(c, "not_allowed")
+		return
+	var link: Dictionary = await store.get_friendship(c.account, to)
+	if link.is_empty() or str(link.get("status", "")) != "accepted":
+		_send(c, {"t": "pro_gift_done", "ok": false, "to": to})
+		return
+	await _make_pro(to, "gift:" + c.account, str(c.profile.get("name", "")))
+	_send(c, {"t": "pro_gift_done", "ok": true, "to": to})
+
+
+## "" if the purchase is good, else why not.
+func _purchase_valid(json_text: String, sig: String, account: String, product: String = PRO_PRODUCT) -> String:
+	var key_b64 := OS.get_environment("PLAY_LICENSE_KEY").strip_edges()
+	if key_b64 == "":
+		return "no_key"
+	if json_text == "" or sig == "":
+		return "empty"
+	var data: Variant = JSON.parse_string(json_text)
+	if not data is Dictionary:
+		return "bad_json"
+	if str(data.get("packageName", "")) != PACKAGE or str(data.get("productId", "")) != product \
+			or not (product in [PRO_PRODUCT, PRO_GIFT_PRODUCT] or Progression.COIN_PACKS.has(product)):
+		return "wrong_product"
+	if int(data.get("purchaseState", 1)) != 0:
+		return "not_paid"
+	var owner := str(data.get("obfuscatedAccountId", ""))
+	if owner != "" and owner != _hash(account):
+		return "other_account"
+	var pem := "-----BEGIN PUBLIC KEY-----\n"
+	for i in range(0, key_b64.length(), 64):
+		pem += key_b64.substr(i, 64) + "\n"
+	pem += "-----END PUBLIC KEY-----\n"
+	var key := CryptoKey.new()
+	if key.load_from_string(pem, true) != OK:
+		return "bad_key"
+	var h := HashingContext.new()
+	h.start(HashingContext.HASH_SHA1)
+	h.update(json_text.to_utf8_buffer())
+	var digest := h.finish()
+	if not Crypto.new().verify(HashingContext.HASH_SHA1, digest, Marshalls.base64_to_raw(sig), key):
+		return "bad_signature"
+	return ""
+
+
+## The app was installed from a friend's invite link (Play Store referrer): remember who invited.
+## Only for a new player (no games yet), not yourself, once.
+func _referral(c: Object, from: String) -> void:
+	if not _valid_id(from) or from == c.account:
+		return
+	var p: Dictionary = await store.get_player(c.account)
+	if p.is_empty():
+		return
+	var prog := Progression.clean(p.get("progress"))
+	if str(prog.get("rf", "")) != "" or int(prog.s.get("matches", 0)) > 0:
+		return
+	if (await store.get_player(from)).is_empty():
+		return
+	prog["rf"] = from
+	await store.update_player(c.account, {"progress": prog})
+
+
+## After a game: an invited player who reached REFERRAL_GAMES games pays out the invite, once, to both.
+func _referral_check(account: String, prog: Dictionary) -> void:
+	var from := str(prog.get("rf", ""))
+	if from == "" or bool(prog.get("rfd", false)) or int(prog.s.get("matches", 0)) < Progression.REFERRAL_GAMES:
+		return
+	prog["rfd"] = true
+	for who: String in [account, from]:
+		var p: Dictionary = prog if who == account else Progression.clean((await store.get_player(who)).get("progress"))
+		if who != account and (await store.get_player(who)).is_empty():
+			continue
+		var was := _unlocks(p)
+		var before: int = Progression.level_of(p.xp)[0]
+		p.xp = int(p.xp) + Progression.REFERRAL_XP
+		if who == from:
+			p.s["recruits"] = int(p.s.get("recruits", 0)) + 1
+		var new: Array = Progression.check_achievements(p)
+		await _save_progress(who, p, new, before, Progression.REFERRAL_XP, was)
+		var c: Object = online.get(who)
+		if c != null:
+			_send(c, {"t": "referral_done", "xp": Progression.REFERRAL_XP, "inviter": who == from})
 
 
 ## +1 to a stat outside games (invites sent).
@@ -904,7 +1157,8 @@ func _save_progress(account: String, prog: Dictionary, new: Array, level_before:
 	var c: Object = online.get(account)
 	if c == null:
 		return
-	c.progress = {"level": sum.level, "frame": sum.frame, "title": sum.title}
+	c.progress = {"level": sum.level, "frame": sum.frame, "title": sum.title, "pro": sum.pro,
+		"ring": str(sum.eq.get("ring", "")), "bubble": str(sum.eq.get("bubble", ""))}
 	var msg := {"t": "progress", "p": sum, "new": new, "level_up": sum.level > level_before, "gained": gained}
 	if not was.is_empty():
 		msg["new_frames"] = sum.frames.filter(func(id: String) -> bool: return not was[0].has(id))
@@ -914,7 +1168,7 @@ func _save_progress(account: String, prog: Dictionary, new: Array, level_before:
 	_send(c, msg)
 	var room: Object = server.room_of(c)
 	if room != null:
-		room.set_progress(account, sum.level, sum.frame, sum.title)
+		room.set_progress(account, sum.level, sum.frame, sum.title, sum.pro, sum.eq)
 
 
 ## Leaderboards: "global" (everyone who played ranked), "season" (ranked this season), "country"
@@ -964,6 +1218,40 @@ func _board_row(p: Dictionary) -> Dictionary:
 		"rp": prog.rp, "rank": Progression.rank_of(prog.rp), "level": Progression.level_of(prog.xp)[0],
 		"wins": int(s.get("wins", 0)), "matches": int(s.get("matches", 0)),
 		"frame": prog.f if Progression.frames_of(prog).has(prog.f) else "", "title": prog.t if Progression.titles_of(prog).has(prog.t) else ""}
+
+## Buy a shop item with coins (the week's item is cheaper). Bought items are worn at once.
+func _shop_buy(c: Object, item: String) -> void:
+	if not Progression.SHOP.has(item):
+		_send(c, {"t": "shop_done", "ok": false, "why": "item"})
+		return
+	var p: Dictionary = await store.get_player(c.account)
+	var prog := Progression.clean(p.get("progress"))
+	if (prog.own as Array).has(item):
+		_send(c, {"t": "shop_done", "ok": false, "why": "owned"})
+		return
+	var cost := Progression.shop_price(item)
+	if int(prog.coins) < cost:
+		_send(c, {"t": "shop_done", "ok": false, "why": "coins"})
+		return
+	prog.coins = int(prog.coins) - cost
+	(prog.own as Array).append(item)
+	prog.eq[Progression.SHOP[item][0]] = item
+	await _save_progress(c.account, prog, [], Progression.level_of(prog.xp)[0], 0)
+	_send(c, {"t": "shop_done", "ok": true, "item": item, "coins": prog.coins})
+
+
+## Wear an owned shop item of one kind, or none ("").
+func _shop_wear(c: Object, kind: String, item: String) -> void:
+	if not Progression.SHOP_KINDS.has(kind):
+		return
+	var p: Dictionary = await store.get_player(c.account)
+	var prog := Progression.clean(p.get("progress"))
+	if item != "" and (not (prog.own as Array).has(item) or not Progression.SHOP.has(item) or Progression.SHOP[item][0] != kind):
+		_err(c, "not_unlocked")
+		return
+	prog.eq[kind] = item
+	await _save_progress(c.account, prog, [], Progression.level_of(prog.xp)[0], 0)
+
 
 ## Wear an unlocked frame / title ("" = none). Anything not unlocked is refused.
 func _equip(c: Object, frame: String, title: String) -> void:

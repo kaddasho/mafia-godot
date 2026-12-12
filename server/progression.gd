@@ -70,62 +70,137 @@ const ACHIEVEMENTS := {
 ## Unlock rules: ["level", n], ["ach", id], ["rank", index reached at least once], ["all", "secret"]
 ## or ["all", rarity] (every achievement of that kind). id -> [rule, rarity]
 const FRAMES := {
-	"bronze": [["level", 2], "common"],
-	"silver": [["level", 5], "uncommon"],
-	"gold": [["level", 10], "rare"],
-	"mafia_boss": [["ach", "master_deceiver"], "epic"],
-	"elite": [["rank", 4], "epic"],
-	"crimson_godfather": [["ach", "king_of_deception"], "legendary"],
-	"golden_empire": [["rank", 5], "legendary"],
-	"bloodline": [["ach", "untouchable"], "legendary"],
-	"immortal": [["ach", "wins_100"], "legendary"],
-	"underworld_crown": [["rank", 9], "legendary"],
-	"last_don": [["rank", 10], "legendary"],
-	"eternal_godfather": [["rank", 11], "mythic"],
-	# season rewards: the final rank of a finished season (with at least SEASON_MIN_GAMES ranked games)
+	# in order from plain to the most luxurious: common -> mythic (the frames tab shows them in this order)
+	# common: the first levels
+	"bronze": [["level", 5], "common"],
+	"silver": [["level", 10], "common"],
+	# uncommon
+	"gold": [["level", 15], "uncommon"],
+	"lightning": [["level", 20], "uncommon"],
+	# rare
+	"mafia_1": [["won", "mafia", 10], "rare"],
+	"detective_1": [["won", "detective", 10], "rare"],
+	"doctor_1": [["won", "doctor", 10], "rare"],
+	"citizen_1": [["won", "citizen", 10], "rare"],
+	"knight_shield": [["level", 25], "rare"],
+	"violet_night": [["level", 30], "rare"],
+	"royal_ice": [["level", 35], "rare"],
 	"season_laurel": [["season", 3], "rare"],
+	# epic
+	"mafia_2": [["won", "mafia", 40], "epic"],
+	"detective_2": [["won", "detective", 40], "epic"],
+	"doctor_2": [["won", "doctor", 40], "epic"],
+	"citizen_2": [["won", "citizen", 40], "epic"],
+	"mafia_boss": [["ach", "master_deceiver"], "epic"],
+	"eye_of_truth": [["level", 40], "epic"],
+	"rose_gold": [["level", 45], "epic"],
+	"pink_diamond": [["level", 50], "epic"],
+	"sapphire_angel": [["level", 55], "epic"],
+	"elite": [["rank", 4], "epic"],
+	"ice_king": [["rank", 6], "epic"],
 	"season_star": [["season", 5], "epic"],
-	"season_crown": [["season", 7], "legendary"],
-	"phantom_legend": [["all", "secret"], "mythic"],
-	"emperor_of_crime": [["all", "legendary"], "mythic"],
-	# premium layered frames (1.5)
-	"knight_shield": [["level", 15], "rare"],
-	"pink_diamond": [["level", 30], "epic"],
-	"sapphire_angel": [["level", 40], "epic"],
+	# legendary
+	"immortal": [["ach", "wins_100"], "legendary"],
 	"casino_don": [["ach", "play_100"], "legendary"],
 	"emerald_serpents": [["ach", "wins_50"], "legendary"],
-	"ice_king": [["rank", 6], "epic"],
+	"golden_don": [["level", 60], "legendary"],
+	"golden_empire": [["rank", 5], "legendary"],
+	"black_emerald": [["level", 65], "legendary"],
+	"bloodline": [["ach", "untouchable"], "legendary"],
+	"black_rose": [["level", 70], "legendary"],
+	"crimson_godfather": [["ach", "king_of_deception"], "legendary"],
+	"dark_knight": [["level", 75], "legendary"],
 	"crimson_devil": [["rank", 7], "legendary"],
+	"mafia_3": [["won", "mafia", 120], "legendary"],
+	"detective_3": [["won", "detective", 120], "legendary"],
+	"doctor_3": [["won", "doctor", 120], "legendary"],
+	"citizen_3": [["won", "citizen", 120], "legendary"],
 	"royal_crown": [["rank", 8], "legendary"],
+	"season_crown": [["season", 7], "legendary"],
+	"underworld_crown": [["rank", 9], "legendary"],
+	"last_don": [["rank", 10], "legendary"],
+	# mythic: the hardest
+	"hellfire": [["level", 85], "mythic"],
+	"violet_galaxy": [["level", 95], "mythic"],
+	"eternal_legend": [["level", 110], "mythic"],
 	"fire_throne": [["season", 9], "mythic"],
-	"violet_galaxy": [["level", 75], "mythic"],
-	"rainbow_legend": [["level", 100], "mythic"],
-	# second premium set: one every few levels, rare first, mythic last
-	"lightning": [["level", 8], "rare"],
-	"violet_night": [["level", 12], "epic"],
-	"royal_ice": [["level", 18], "epic"],
-	"eye_of_truth": [["level", 22], "epic"],
-	"rose_gold": [["level", 27], "epic"],
-	"golden_don": [["level", 33], "legendary"],
-	"black_emerald": [["level", 38], "legendary"],
-	"black_rose": [["level", 44], "legendary"],
-	"dark_knight": [["level", 55], "legendary"],
-	"hellfire": [["level", 70], "mythic"],
-	# role levels (2026): win N games as that role (stat won_as_<role>)
-	"mafia_1": [["won", "mafia", 5], "rare"],
-	"mafia_2": [["won", "mafia", 25], "epic"],
-	"mafia_3": [["won", "mafia", 75], "legendary"],
-	"detective_1": [["won", "detective", 5], "rare"],
-	"detective_2": [["won", "detective", 25], "epic"],
-	"detective_3": [["won", "detective", 75], "legendary"],
-	"doctor_1": [["won", "doctor", 5], "rare"],
-	"doctor_2": [["won", "doctor", 25], "epic"],
-	"doctor_3": [["won", "doctor", 75], "legendary"],
-	"citizen_1": [["won", "citizen", 5], "rare"],
-	"citizen_2": [["won", "citizen", 25], "epic"],
-	"citizen_3": [["won", "citizen", 75], "legendary"],
-	"eternal_legend": [["level", 90], "mythic"],
+	"eternal_godfather": [["rank", 11], "mythic"],
+	"rainbow_legend": [["level", 125], "mythic"],
+	"phantom_legend": [["all", "secret"], "mythic"],
+	"emperor_of_crime": [["all", "legendary"], "mythic"],
+	# Pro (one-time purchase): only looks, no advantage in the game
+	"pro_gold": [["pro"], "legendary"],
+	"pro_diamond": [["pro"], "legendary"],
+	"pro_noir": [["pro"], "mythic"],
+	"pro_royal": [["pro"], "mythic"],
 }
+
+## Daily reward: day 1..7 of a streak (then it starts again at day 1); Pro gets twice as much.
+const DAILY_XP := [20, 30, 40, 50, 60, 80, 150]
+
+## Daily missions: id -> [counter, target, XP]. Three a day, the same for everyone (picked from the date).
+const MISSIONS := {
+	"play3": ["matches", 3, 40],
+	"play5": ["matches", 5, 70],
+	"win1": ["wins", 1, 50],
+	"win2": ["wins", 2, 80],
+	"survive2": ["survived", 2, 40],
+	"mafia_win": ["mafia_wins", 1, 60],
+	"town_win": ["town_wins", 1, 50],
+	"check1": ["correct_checks", 1, 50],
+}
+const MISSIONS_PER_DAY := 3
+
+## Chat gifts: id -> [coins it costs, XP the friend gets]. One free gift a day (FREE_GIFT).
+const GIFTS := {
+	"rose": [10, 20],
+	"cigar": [30, 60],
+	"champagne": [60, 130],
+	"diamond": [100, 250],
+	"fedora": [200, 500],
+	"crown": [300, 800],
+}
+const FREE_GIFT := "rose"
+
+## Coin packs (Google Play consumables): product id -> coins.
+
+## The shop: things bought with coins, worn by the player. id: [kind, coins, rarity].
+## Kinds: "ring" (a coloured ring round your portrait while you talk; everyone sees it), "table" (the cloth
+## of your own game table), "bubble" (how your chat lines look to everyone). One item each week is cheaper.
+const SHOP := {
+	"ring_brass": ["ring", 120, "common"], "ring_ruby": ["ring", 300, "rare"],
+	"ring_smoke": ["ring", 500, "epic"], "ring_gold": ["ring", 900, "legendary"],
+	"table_green": ["table", 150, "common"], "table_navy": ["table", 300, "rare"],
+	"table_black": ["table", 500, "epic"],
+	"bubble_telegram": ["bubble", 100, "common"], "bubble_card": ["bubble", 250, "rare"],
+	"bubble_gold": ["bubble", 450, "epic"],
+}
+const SHOP_KINDS := ["ring", "table", "bubble"]
+const DEAL_OFF := 30  # per cent off the item of the week
+
+
+## This week's cheaper item (the same for everyone, changes every Monday).
+static func shop_deal() -> String:
+	var ids: Array = SHOP.keys()
+	var week := int((Time.get_unix_time_from_system() / 86400.0 + 3.0) / 7.0)  # weeks counted from a Monday
+	return str(ids[week % ids.size()])
+
+
+## Seconds left until this week's deal changes.
+static func shop_deal_left() -> int:
+	var days := Time.get_unix_time_from_system() / 86400.0 + 3.0
+	return int((7.0 - fmod(days, 7.0)) * 86400.0)
+
+
+static func shop_price(id: String) -> int:
+	var price := int(SHOP[id][1])
+	return price - price * DEAL_OFF / 100 if id == shop_deal() else price
+
+const COIN_PACKS := {"coins_100": 100, "coins_600": 600}
+
+## Invite a friend: when the invited player has played this many games, both get REFERRAL_XP.
+const REFERRAL_GAMES := 3
+const REFERRAL_XP := 300
 
 const TITLES := {
 	"beginner": [["level", 1], "common"],
@@ -197,6 +272,14 @@ static func clean(raw: Variant) -> Dictionary:
 	p["f"] = str(p.get("f", ""))
 	p["t"] = str(p.get("t", ""))
 	p["g"] = str(p.get("g", ""))
+	p["coins"] = int(p.get("coins", 0))  # bought coins (for chat gifts)
+	if not p.get("ord") is Array:
+		p["ord"] = []  # Google Play order ids already counted (never twice)
+	p["pro"] = bool(p.get("pro", false))  # bought Pro (set only by the server after Google Play confirmed it)
+	if not p.get("own") is Array:
+		p["own"] = []  # shop items bought with coins
+	if not p.get("eq") is Dictionary:
+		p["eq"] = {}  # shop items worn: {ring, table, bubble}
 	p["sg"] = int(p.get("sg", 0))  # ranked games this season
 	p["rk"] = int(p.get("rk", 0))  # ranked games ever
 	if int(p.get("rv", 0)) < RATING_VERSION:
@@ -239,6 +322,8 @@ static func _unlocked(rule: Array, p: Dictionary) -> bool:
 			return best_season_rank(p) >= int(rule[1])
 		"won":
 			return int(p.s.get("won_as_" + str(rule[1]), 0)) >= int(rule[2])
+		"pro":
+			return bool(p.get("pro", false))
 		"all":
 			for id: String in ACHIEVEMENTS:
 				var def: Array = ACHIEVEMENTS[id]
@@ -283,7 +368,7 @@ static func add_game(p: Dictionary, r: Dictionary) -> int:
 	var s: Dictionary = p.s
 	var won := bool(r.get("won", false))
 	var role := str(r.get("role", ""))
-	var mafia := role == "mafia"
+	var mafia := role in ["mafia", "silencer"]
 	_inc(s, "matches")
 	_inc(s, "wins" if won else "losses")
 	s["streak"] = int(s.get("streak", 0)) + 1 if won else 0
@@ -320,7 +405,8 @@ static func add_game(p: Dictionary, r: Dictionary) -> int:
 		_inc(s, "shadow_win")  # secret: a citizen nobody ever suspected, in a big game
 	if bool(r.get("friend_in_game", false)):
 		_inc(s, "friend_games")
-	var xp := XP_MATCH + (XP_WIN if won else 0) + (XP_SURVIVE if bool(r.get("survived", false)) else 0) \
+	var bonus := mission_tick(p, r)
+	var xp := bonus + XP_MATCH + (XP_WIN if won else 0) + (XP_SURVIVE if bool(r.get("survived", false)) else 0) \
 		+ (XP_FRIENDS if bool(r.get("friend_in_game", false)) else 0)
 	p.xp += xp
 	return xp
@@ -379,6 +465,69 @@ static func rank_game(p: Dictionary, r: Dictionary, group: Array, players: int, 
 	return {"delta": delta, "ranked": true, "reason": reason, "before": before, "after": after, "rp": p.rp}
 
 ## What the app gets: level and XP bar, rank and RP bar, stats, achievements, unlocked / equipped.
+static func today() -> String:
+	return Time.get_date_string_from_system(true)
+
+
+static func yesterday() -> String:
+	return Time.get_date_string_from_unix_time(int(Time.get_unix_time_from_system()) - 86400)
+
+
+## Today's three missions (the same for everyone: picked from the date).
+static func missions_for(day: String) -> Array:
+	var ids: Array = MISSIONS.keys()
+	var seed_ := hash(day)
+	var out := []
+	var i := 0
+	while out.size() < MISSIONS_PER_DAY and i < 50:
+		var id: String = ids[absi(seed_ + i * 7919) % ids.size()]
+		# not two missions on the same counter (e.g. "win1" and "win2")
+		if not out.any(func(o: String) -> bool: return MISSIONS[o][0] == MISSIONS[id][0]):
+			out.append(id)
+		i += 1
+	return out
+
+
+## Today's mission progress {day, c: {counter: n}, done: [ids]} (a new day starts empty).
+static func missions_state(p: Dictionary) -> Dictionary:
+	var dm: Dictionary = p.get("dm") if p.get("dm") is Dictionary else {}
+	if str(dm.get("day", "")) != today():
+		dm = {"day": today(), "c": {}, "done": []}
+	p["dm"] = dm
+	return dm
+
+
+## Counts a game for today's missions; returns the XP of missions it completed (each pays once).
+static func mission_tick(p: Dictionary, r: Dictionary) -> int:
+	var dm := missions_state(p)
+	var won := bool(r.get("won", false))
+	var mafia := str(r.get("role", "")) in ["mafia", "silencer"]
+	var add := {"matches": 1, "wins": 1 if won else 0, "survived": 1 if bool(r.get("survived", false)) else 0,
+		"mafia_wins": 1 if won and mafia else 0, "town_wins": 1 if won and not mafia else 0,
+		"correct_checks": int(r.get("correct_checks", 0))}
+	for k: String in add:
+		dm.c[k] = int(dm.c.get(k, 0)) + int(add[k])
+	var xp := 0
+	for id: String in missions_for(dm.day):
+		var m: Array = MISSIONS[id]
+		if not dm.done.has(id) and int(dm.c.get(m[0], 0)) >= int(m[1]):
+			dm.done.append(id)
+			xp += int(m[2])
+	return xp
+
+
+## Daily reward state: can it be claimed now, the streak day it would be, and its XP.
+static func daily_state(p: Dictionary) -> Dictionary:
+	var dl: Dictionary = p.get("dl") if p.get("dl") is Dictionary else {}
+	var last := str(dl.get("day", ""))
+	var streak := int(dl.get("streak", 0))
+	var ready := last != today()
+	var next := (streak + 1 if last == yesterday() else 1) if ready else streak
+	var day := (next - 1) % DAILY_XP.size() + 1
+	var xp: int = int(DAILY_XP[day - 1]) * (2 if bool(p.get("pro", false)) else 1)
+	return {"ready": ready, "streak": next, "day": day, "xp": xp, "days": DAILY_XP}
+
+
 static func summary(p: Dictionary) -> Dictionary:
 	var lv := level_of(p.xp)
 	var frame: String = p.f if frames_of(p).has(p.f) else ""
@@ -388,4 +537,27 @@ static func summary(p: Dictionary) -> Dictionary:
 	return {"xp": p.xp, "level": lv[0], "xp_in": lv[1], "xp_need": lv[2], "stats": p.s, "achievements": p.a,
 		"frames": frames_of(p), "titles": titles_of(p), "frame": frame, "title": title,
 		"rp": p.rp, "rank": rank, "rank_min": int(RANKS[rank][1]), "rank_next": next_rp, "best_rank": p.best_rank,
-		"season": p.season, "hist": p.hist, "season_games": p.sg, "ranked_games": p.rk, "best_season": best_season_rank(p)}
+		"season": p.season, "hist": p.hist, "season_games": p.sg, "ranked_games": p.rk, "best_season": best_season_rank(p),
+		"pro": p.pro, "coins": p.coins, "free_gift": str((p.get("fg") if p.get("fg") is Dictionary else {}).get("day", "")) != today(),
+		"daily": daily_state(p), "missions": _missions_view(p),
+		"referred": str(p.get("rf", "")) != "", "referral_done": bool(p.get("rfd", false)),
+		"own": p.own, "eq": worn(p), "deal": shop_deal(), "deal_left": shop_deal_left()}
+
+
+## The shop items a player wears, only ones they own.
+static func worn(p: Dictionary) -> Dictionary:
+	var out := {}
+	for kind: String in SHOP_KINDS:
+		var id := str((p.eq as Dictionary).get(kind, ""))
+		if (p.own as Array).has(id) and SHOP.has(id) and SHOP[id][0] == kind:
+			out[kind] = id
+	return out
+
+
+static func _missions_view(p: Dictionary) -> Array:
+	var dm := missions_state(p)
+	var out := []
+	for id: String in missions_for(dm.day):
+		var m: Array = MISSIONS[id]
+		out.append({"id": id, "n": mini(int(dm.c.get(m[0], 0)), int(m[1])), "of": int(m[1]), "xp": int(m[2]), "done": dm.done.has(id)})
+	return out
