@@ -38,6 +38,7 @@ class Client:
 	var allow_join: bool = true  # privacy: friends may join this player's room without asking
 	var profile: Dictionary = {}  # name / gender / country / avatar from the last sign-in
 	var progress: Dictionary = {}  # level / frame / title shown on this player's seat
+	var key_busy: bool = false  # a key is being bought or used: one at a time
 	var opened_at: int = 0  # when the socket was accepted (ms)
 	var text_tokens: float = TEXT_BURST
 	var voice_tokens: float = VOICE_BURST
@@ -185,6 +186,41 @@ func _ad_coins(c: Client) -> void:
 	_send(c.id, {"t": "ad_coins_done", "ok": true, "coins": Progression.AD_COINS, "left": left - 1})
 
 
+## More keys for private rooms, for coins (n of them) or for a rewarded ad (n = 0).
+func _get_keys(c: Client, n: int) -> void:
+	if c.account == "" or c.key_busy:
+		return
+	c.key_busy = true
+	var p: Dictionary = await _social.store.get_player(c.account)
+	if not p.is_empty():
+		var prog := Progression.clean(p.get("progress"))
+		var why := Progression.get_keys(prog, n)
+		if why == "":
+			await _social._save_progress(c.account, prog, [], Progression.level_of(prog.xp)[0], 0)
+		_send(c.id, {"t": "keys_done", "ok": why == "", "why": why, "n": maxi(n, 1)})
+	c.key_busy = false
+
+
+## The key for a private room. Without an account there is nothing to count, so nothing is taken.
+func _take_key(c: Client) -> bool:
+	if c.account == "":
+		return true
+	if c.key_busy:
+		return false
+	c.key_busy = true
+	var ok := true
+	var p: Dictionary = await _social.store.get_player(c.account)
+	if not p.is_empty():
+		var prog := Progression.clean(p.get("progress"))
+		ok = Progression.take_key(prog)
+		if ok:
+			await _social._save_progress(c.account, prog, [], Progression.level_of(prog.xp)[0], 0)
+		else:
+			_send(c.id, {"t": "keys_done", "ok": false, "why": "key"})
+	c.key_busy = false
+	return ok and _clients.has(c.id)
+
+
 func _handle(c: Client, text: String) -> void:
 	var parsed: Variant = JSON.parse_string(text)
 	if typeof(parsed) != TYPE_DICTIONARY:
@@ -196,6 +232,13 @@ func _handle(c: Client, text: String) -> void:
 	if str(m.get("t", "")) == "ad_coins":
 		_ad_coins(c)
 		return
+	if str(m.get("t", "")) == "key_get":
+		_get_keys(c, int(m.get("n", -1)))
+		return
+	# "key": an app that knows the keys (older ones make private rooms as before)
+	if str(m.get("t", "")) == "create" and not bool(m.get("isPublic", false)) and bool(m.get("key", false)):
+		if not await _take_key(c):
+			return
 	var room: Room = _rooms.get(c.room_code)
 	var err := ""
 	match str(m.get("t", "")):
@@ -265,6 +308,8 @@ func _handle(c: Client, text: String) -> void:
 				err = room.set_open_talk(c.id, bool(m.openTalk))
 			elif m.has("extraRoles"):
 				err = room.set_extra_roles(c.id, bool(m.extraRoles))
+			elif m.has("cards"):
+				err = room.set_cards(c.id, m.cards)
 			elif m.has("maxPlayers"):
 				err = room.set_max_players(c.id, int(m.maxPlayers))
 		"turn":

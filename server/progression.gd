@@ -210,6 +210,15 @@ const SHOP := {
 	"entry_casino": ["entry", 750, "epic"], "entry_fire": ["entry", 1000, "legendary"], "entry_poison": ["entry", 800, "epic"],
 	"entry_storm": ["entry", 1000, "legendary"], "entry_gang": ["entry", 750, "epic"], "entry_detective": ["entry", 500, "rare"],
 	"entry_moon": ["entry", 800, "epic"], "entry_neon": ["entry", 800, "epic"], "entry_rich": ["entry", 1200, "legendary"],
+	## frames, for who does not want to wait for the level that gives them free; worn with "equip", like any frame
+	"frame_lightning": ["frame", 400, "uncommon"], "frame_knight_shield": ["frame", 600, "rare"],
+	"frame_violet_night": ["frame", 650, "rare"], "frame_royal_ice": ["frame", 700, "rare"],
+	"frame_eye_of_truth": ["frame", 1000, "epic"], "frame_rose_gold": ["frame", 1000, "epic"],
+	"frame_pink_diamond": ["frame", 1200, "epic"], "frame_sapphire_angel": ["frame", 1300, "epic"],
+	"frame_golden_don": ["frame", 1800, "legendary"], "frame_black_emerald": ["frame", 1900, "legendary"],
+	"frame_black_rose": ["frame", 2000, "legendary"], "frame_dark_knight": ["frame", 2200, "legendary"],
+	"frame_hellfire": ["frame", 3000, "mythic"], "frame_violet_galaxy": ["frame", 3200, "mythic"],
+	"frame_eternal_legend": ["frame", 3500, "mythic"], "frame_rainbow_legend": ["frame", 4000, "mythic"],
 }
 ## Only for Pro players: never sold for coins, worn while the account is Pro. id: [kind, 0, rarity].
 const PRO_ITEMS := {
@@ -226,7 +235,7 @@ const PRO_ITEMS := {
 const SHOP_KINDS := ["ring", "line", "table", "clock", "entry", "bubble"]
 ## The weekly deal only goes round these: app versions from before the voting lines work out the deal's
 ## price themselves from this same list, so it must not change while they are in use.
-const DEAL_ITEMS := ["ring_brass", "ring_ruby", "ring_smoke", "ring_gold", "table_green", "table_navy",
+const DEAL_ITEMS := ["table_rain", "ring_flame", "clock_casino", "ring_gold", "table_green", "table_navy",
 	"table_black", "bubble_telegram", "bubble_card", "bubble_gold"]
 const DEAL_OFF := 30  # per cent off the item of the week
 
@@ -291,7 +300,8 @@ static func shop_price(id: String) -> int:
 	var price := int(SHOP[id][1])
 	return price - price * DEAL_OFF / 100 if id == shop_deal() else price
 
-const COIN_PACKS := {"coins_100": 100, "coins_600": 600}
+const COIN_PACKS := {"coins_100": 100, "coins_330": 330, "coins_600": 600,
+	"coins_1300": 1300, "coins_2800": 2800, "coins_5200": 5200}
 
 ## Invite a friend: when the invited player has played this many games, both get REFERRAL_XP.
 const REFERRAL_GAMES := 3
@@ -430,7 +440,8 @@ static func _unlocked(rule: Array, p: Dictionary) -> bool:
 
 
 static func frames_of(p: Dictionary) -> Array:
-	return FRAMES.keys().filter(func(id: String) -> bool: return _unlocked(FRAMES[id][0], p))
+	var own: Array = p.get("own", [])  # bought in the shop, or earned
+	return FRAMES.keys().filter(func(id: String) -> bool: return own.has("frame_" + id) or _unlocked(FRAMES[id][0], p))
 
 
 static func titles_of(p: Dictionary) -> Array:
@@ -568,6 +579,49 @@ static func ad_coins_left(p: Dictionary) -> int:
 	var d: Dictionary = p.get("ac") if p.get("ac") is Dictionary else {}
 	return maxi(0, AD_COINS_PER_DAY - int(d.get("n", 0))) if str(d.get("day", "")) == today() else AD_COINS_PER_DAY
 
+## Keys for private rooms: making one takes a key. One is free every day (it does not add up), more cost
+## coins or a rewarded ad. Joining a friend's room, public rooms and the modes need none.
+const KEY_PACKS := {1: 30, 5: 120}  # keys -> coins
+const KEY_ADS_PER_DAY := 2
+
+
+static func key_free(p: Dictionary) -> bool:
+	return str(p.get("kd", "")) != today()
+
+
+static func key_ads_left(p: Dictionary) -> int:
+	var d: Dictionary = p.get("ka") if p.get("ka") is Dictionary else {}
+	return maxi(0, KEY_ADS_PER_DAY - int(d.get("n", 0))) if str(d.get("day", "")) == today() else KEY_ADS_PER_DAY
+
+
+## Uses today's free key, or one of the player's own. False: there is none.
+static func take_key(p: Dictionary) -> bool:
+	if key_free(p):
+		p["kd"] = today()
+		return true
+	if int(p.get("keys", 0)) <= 0:
+		return false
+	p["keys"] = int(p.keys) - 1
+	return true
+
+
+## More keys: `n` of them for coins, or one for an ad (n = 0). "" or why not.
+static func get_keys(p: Dictionary, n: int) -> String:
+	if n == 0:
+		var left := key_ads_left(p)
+		if left <= 0:
+			return "day"
+		p["ka"] = {"day": today(), "n": KEY_ADS_PER_DAY - left + 1}
+		p["keys"] = int(p.get("keys", 0)) + 1
+		return ""
+	if not KEY_PACKS.has(n):
+		return "item"
+	if int(p.coins) < int(KEY_PACKS[n]):
+		return "coins"
+	p.coins = int(p.coins) - int(KEY_PACKS[n])
+	p["keys"] = int(p.get("keys", 0)) + n
+	return ""
+
 
 static func today() -> String:
 	return Time.get_date_string_from_system(true)
@@ -642,7 +696,7 @@ static func summary(p: Dictionary) -> Dictionary:
 		"frames": frames_of(p), "titles": titles_of(p), "frame": frame, "title": title,
 		"rp": p.rp, "rank": rank, "rank_min": int(RANKS[rank][1]), "rank_next": next_rp, "best_rank": p.best_rank,
 		"season": p.season, "hist": p.hist, "season_games": p.sg, "ranked_games": p.rk, "best_season": best_season_rank(p),
-		"pro": p.pro, "coins": p.coins, "ad_coins_left": ad_coins_left(p), "free_gift": str((p.get("fg") if p.get("fg") is Dictionary else {}).get("day", "")) != today(),
+		"pro": p.pro, "coins": p.coins, "ad_coins_left": ad_coins_left(p), "keys": int(p.get("keys", 0)), "key_free": key_free(p), "key_ads_left": key_ads_left(p), "free_gift": str((p.get("fg") if p.get("fg") is Dictionary else {}).get("day", "")) != today(),
 		"daily": daily_state(p), "missions": _missions_view(p),
 		"referred": str(p.get("rf", "")) != "", "referral_done": bool(p.get("rfd", false)),
 		"own": p.own, "eq": worn(p), "deal": shop_deal(), "deal_left": shop_deal_left()}

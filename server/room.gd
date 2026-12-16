@@ -24,6 +24,8 @@ const NIGHT_ROLES: Array[String] = ["mafia", "doctor", "detective", "sniper", "s
 const MAFIA_TEAM: Array[String] = ["mafia", "silencer"]
 ## Extra roles: they join from these room sizes, and only when every player's app knows them.
 const EXTRA_FROM := {"mayor": 8, "sniper": 9, "silencer": 10}
+## Role cards the host may put in or leave out (mafia and citizens are always there), in the order they are dealt.
+const CARDS: Array[String] = ["detective", "doctor", "sniper", "mayor", "silencer"]
 const ROLES_LEVEL := 2  # what an app sends as "roles" once it knows the sniper, mayor and silencer
 const TALK_PHASES: Array[String] = ["night", "day", "vote", "result"]
 const BOT_WAIT_MS := 20000  # quick play: bots fill the room when it stays short of players this long
@@ -32,7 +34,7 @@ const BOT_TARGET := 7  # quick play: seats filled up to this many with bots
 ## take the seats that stay empty). Ranked: people only, of about the same level and rating; it starts with
 ## `least` of them when nobody else comes. Only ranked changes the rating.
 const MODES := {
-	"classic": {"seats": 8, "least": 8, "pace": "medium", "bots": true},
+	"classic": {"seats": 15, "least": 15, "pace": "medium", "bots": true},
 	"fast": {"seats": 6, "least": 6, "pace": "short", "bots": true},
 	"ranked": {"seats": 8, "least": 6, "pace": "medium", "bots": false},
 }
@@ -69,6 +71,8 @@ var pace: String = "medium"
 var mafia_count: int = 0  # 0 = automatic
 var open_talk: bool = false  # discussion without a time limit; the host moves it on to the vote
 var extra_roles: bool = true  # sniper / mayor / silencer in bigger rooms
+var cards_auto: bool = true  # the room size decides which roles are dealt
+var cards: Array[String] = []  # otherwise the ones the host picked
 var phase: String = "lobby"
 var deadline: int = 0
 var auto_start_at: int = 0
@@ -308,6 +312,55 @@ func set_extra_roles(by: String, value: bool) -> String:
 	return ""
 
 
+## The role cards the host wants in the game, in every mode; anything but a list goes back to automatic.
+func set_cards(by: String, value: Variant) -> String:
+	if phase != "lobby":
+		return "room_in_progress"
+	if by != host_id:
+		return "not_host"
+	if not value is Array:
+		cards_auto = true
+		cards.clear()
+		broadcast()
+		return ""
+	var picked: Array[String] = []
+	for c: String in CARDS:
+		if (value as Array).has(c):
+			picked.append(c)
+	if picked.size() != (value as Array).size() or _town_cards(picked) > max_cards(max_players):
+		return "bad_value"
+	cards = picked
+	cards_auto = false
+	broadcast()
+	return ""
+
+
+static func _town_cards(list: Array) -> int:
+	return list.filter(func(c: String) -> bool: return not is_mafia(c)).size()
+
+
+## Seats for town roles in a game of n: one citizen stays at least.
+func max_cards(n: int) -> int:
+	return maxi(0, n - _mafia_for(n) - 1)
+
+
+func _mafia_for(n: int) -> int:
+	return mini(mafia_count, max_mafia(n)) if mafia_count > 0 else (1 if n < 6 else (2 if n < 9 else (3 if n < 13 else 4)))
+
+
+## The role cards dealt in a game of n players.
+func cards_for(n: int) -> Array[String]:
+	var mafia := _mafia_for(n)
+	var out: Array[String] = []
+	for c: String in CARDS:
+		var known: bool = not EXTRA_FROM.has(c) or players.all(func(p: Dictionary) -> bool: return int(p.get("roles", 0)) >= ROLES_LEVEL)
+		var wanted: bool = (not EXTRA_FROM.has(c) or (extra_roles and n >= int(EXTRA_FROM[c]))) if cards_auto else cards.has(c)
+		var fits: bool = mafia >= 2 if c == "silencer" else (cards_auto or _town_cards(out) < max_cards(n))
+		if known and wanted and fits:
+			out.append(c)
+	return out
+
+
 static func is_mafia(role: String) -> bool:
 	return MAFIA_TEAM.has(role)
 
@@ -403,6 +456,8 @@ func set_muted(id: String, on: bool) -> void:
 
 
 func _ms(phase_name: String) -> int:
+	if mode == "classic" and phase_name == "day":  # fifteen at the table: everybody gets their turn
+		return maxi(PACES[pace].day, players.filter(func(p: Dictionary) -> bool: return p.alive).size() * int(PACES[pace].turn))
 	return PACES[pace][phase_name]
 
 
@@ -609,21 +664,15 @@ func _begin_game() -> void:
 
 
 func _role_list(n: int) -> Array[String]:
-	var mafia := 1 if n < 6 else (2 if n < 9 else (3 if n < 13 else 4))
-	if mafia_count > 0:
-		mafia = mini(mafia_count, max_mafia(n))
-	var extra := extra_roles and players.all(func(p: Dictionary) -> bool: return int(p.get("roles", 0)) >= ROLES_LEVEL)
+	var mafia := _mafia_for(n)
 	var roles: Array[String] = []
 	for i in mafia:
 		roles.append("mafia")
-	if extra and n >= EXTRA_FROM.silencer and mafia >= 2:
-		roles[mafia - 1] = "silencer"  # takes a mafia seat: the balance stays the same
-	roles.append("detective")
-	roles.append("doctor")
-	if extra and n >= EXTRA_FROM.sniper:
-		roles.append("sniper")
-	if extra and n >= EXTRA_FROM.mayor:
-		roles.append("mayor")
+	for c: String in cards_for(n):
+		if c == "silencer":
+			roles[mafia - 1] = c  # takes a mafia seat: the balance stays the same
+		else:
+			roles.append(c)
 	while roles.size() < n:
 		roles.append("citizen")
 	return roles
@@ -1030,6 +1079,9 @@ func view_for(me: Dictionary) -> Dictionary:
 		"mafiaMax": max_mafia(players.size()),
 		"openTalk": open_talk,
 		"extraRoles": extra_roles,
+		"cards": cards_for(max_players),
+		"cardsAuto": cards_auto,
+		"cardsMax": max_cards(max_players),
 		"silenced": silenced,
 		"max": max_players,
 		"phase": phase,
@@ -1127,7 +1179,7 @@ func _bots_tick(now: int) -> void:
 		if now - _human_join_at < (bot_wait_ms / 2 if mode == "fast" else bot_wait_ms):
 			return
 		if _bot_add_at == 0:
-			_bot_add_at = now + randi_range(500, 2500)
+			_bot_add_at = now + (randi_range(300, 900) if mode == "classic" else randi_range(500, 2500))  # fourteen seats to fill
 		elif now >= _bot_add_at:
 			_bot_add_at = 0
 			_add_bot()
