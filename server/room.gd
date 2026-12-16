@@ -3,6 +3,7 @@ extends RefCounted
 ## (roles -> night -> day with speaking turns -> secret vote -> result -> night ...).
 ## Every change is pushed with broadcast(); each player gets their own view (hidden roles stay hidden).
 
+const Progression := preload("res://progression.gd")
 const MIN_PLAYERS := 4
 const MAX_PLAYERS := 15
 const AUTO_START_MS := 15000
@@ -27,6 +28,17 @@ const ROLES_LEVEL := 2  # what an app sends as "roles" once it knows the sniper,
 const TALK_PHASES: Array[String] = ["night", "day", "vote", "result"]
 const BOT_WAIT_MS := 20000  # quick play: bots fill the room when it stays short of players this long
 const BOT_TARGET := 7  # quick play: seats filled up to this many with bots
+## The ways to play from the start button. seats: room size (classic and fast start when it is full, bots
+## take the seats that stay empty). Ranked: people only, of about the same level and rating; it starts with
+## `least` of them when nobody else comes. Only ranked changes the rating.
+const MODES := {
+	"classic": {"seats": 8, "least": 8, "pace": "medium", "bots": true},
+	"fast": {"seats": 6, "least": 6, "pace": "short", "bots": true},
+	"ranked": {"seats": 8, "least": 6, "pace": "medium", "bots": false},
+}
+const MODE_START_MS := 6000  # a full room starts after this
+const RANKED_START_MS := 25000  # ranked with `least` players waits this long for more
+const RANKED_WIDEN_MS := 12000  # every so often ranked accepts players one step further away
 const BOT_NAMES_AR := [["سامر", "m"], ["ليلى", "f"], ["كريم", "m"], ["نور", "f"], ["يوسف", "m"], ["ريم", "f"], ["عمر", "m"],
 	["هبة", "f"], ["خالد", "m"], ["سلمى", "f"], ["طارق", "m"], ["دانة", "f"], ["فادي", "m"], ["جود", "f"], ["مازن", "m"],
 	["رنا", "f"], ["زياد", "m"], ["لين", "f"], ["باسل", "m"], ["تالا", "f"]]
@@ -38,6 +50,7 @@ const BOT_COUNTRIES_INTL := ["de", "tr", "ru", "us", "gb", "fr", "nl", "sy", "eg
 ## How long a disconnected player keeps their seat before they count as having left.
 static var grace_ms: int = 60000
 static var bot_wait_ms: int = BOT_WAIT_MS  # tests shorten it with --botwait=
+static var mode_wait: float = 1.0  # tests shorten the waits of the modes with --modewait=
 
 var code: String
 var name: String
@@ -46,6 +59,8 @@ var max_players: int
 
 var lang: String = ""  # creator's language, shown in the public room list
 var auto_start: bool = false  # quick-play rooms start on their own once enough players are in
+var mode: String = ""  # "classic" / "fast" / "ranked" from the start button, "" = any other room
+var _made_at: int = now_ms()
 var bot_fill: bool = false  # quick-play rooms: bots take the empty seats when players are short
 var _human_join_at: int = 0  # when the last real player joined the lobby (bots wait BOT_WAIT_MS after it)
 var _bot_add_at: int = 0  # next bot joins at this time (one by one, like people coming in)
@@ -131,13 +146,44 @@ func is_waiting(id: String) -> bool:
 
 
 func is_open() -> bool:
-	return phase == "lobby" and players.size() < max_players
+	return phase == "lobby" and players.size() - (_bot_ids().size() if mode != "" else 0) < max_players
+
+
+## Makes this a room of the start button: fixed size and pace, it starts by itself.
+func set_mode(value: String) -> void:
+	mode = value
+	max_players = int(MODES[mode].seats)
+	pace = str(MODES[mode].pace)
+	auto_start = true
+	bot_fill = bool(MODES[mode].bots)
+
+
+func _bot_target() -> int:
+	return BOT_TARGET if mode == "" else max_players
+
+
+## Ranked: how far these are from the people inside, in steps (5 levels or 100 rating points each).
+func distance_to(level: int, rp: int) -> float:
+	var n := 0
+	var lv := 0.0
+	var r := 0.0
+	for p in players:
+		if not p.gone:
+			n += 1
+			lv += float(p.level)
+			r += float(p.get("rp", 1000))
+	return 0.0 if n == 0 else maxf(absf(lv / n - level) / 5.0, absf(r / n - rp) / 100.0)
+
+
+## Ranked: the steps accepted now. Starts strict and widens while the room waits, so nobody waits for ever.
+func reach(now: int) -> float:
+	return 1.0 + float(now - _made_at) / (RANKED_WIDEN_MS * mode_wait)
 
 
 ## One line of the public room list.
 func summary() -> Dictionary:
 	return {"code": code, "name": name, "players": players.size(), "max": max_players,
-		"lang": lang, "pace": pace, "mafia": mafia_count, "openTalk": open_talk, "extraRoles": extra_roles}
+		"lang": lang, "pace": pace, "mode": mode, "mafia": mafia_count, "openTalk": open_talk, "extraRoles": extra_roles}
 
 
 # --- lobby ---
@@ -151,7 +197,8 @@ func add_player(id: String, player_name: String, gender: String = "", country: S
 		"ready": false, "connected": true, "alive": true, "role": "", "gone": false, "drop_at": 0,
 		"level": int(extra.get("level", 0)), "frame": str(extra.get("frame", "")), "title": str(extra.get("title", "")),
 		"pro": bool(extra.get("pro", false)), "ring": str(extra.get("ring", "")), "bubble": str(extra.get("bubble", "")),
-		"roles": int(extra.get("roles", 0))}
+		"line": str(extra.get("line", "")), "king": "",
+		"roles": int(extra.get("roles", 0)), "rp": int(extra.get("rp", 1000))}
 	if bool(extra.get("bot", false)):
 		p.bot = true
 		p.ready = true
@@ -289,7 +336,7 @@ func set_max_players(by: String, value: int) -> String:
 func _host_lobby(by: String) -> String:
 	if phase != "lobby":
 		return "room_in_progress"
-	if by != host_id:
+	if by != host_id or mode != "":  # the modes have fixed settings
 		return "not_host"
 	return ""
 
@@ -393,7 +440,7 @@ func set_ready(id: String, value: bool) -> void:
 func start(by: String) -> String:
 	if phase != "lobby":
 		return "room_in_progress"
-	if by != host_id:
+	if by != host_id or mode != "":
 		return "not_host"
 	if players.size() < MIN_PLAYERS:
 		return "not_enough_players"
@@ -526,7 +573,7 @@ func tick(now: int) -> void:
 	if phase == "lobby":
 		if auto_start_at > 0 and now >= auto_start_at:
 			auto_start_at = 0
-			if players.size() >= MIN_PLAYERS:
+			if players.size() >= _least():
 				_begin_game()
 			else:
 				broadcast()
@@ -844,6 +891,8 @@ func set_progress(account: String, level: int, frame: String, title: String, pro
 		if str(p.get("account", "")) == account:
 			p["ring"] = str(worn.get("ring", ""))
 			p["bubble"] = str(worn.get("bubble", ""))
+			p["line"] = str(worn.get("line", ""))
+			p["king"] = Progression.worn_set(worn)
 			p.level = level
 			p.frame = frame
 			p.title = title
@@ -866,6 +915,7 @@ func _back_to_lobby() -> void:
 			players.append(w)
 	waiting.clear()
 	phase = "lobby"
+	_made_at = now_ms()
 	deadline = 0
 	winner = ""
 	_trim_bots()
@@ -874,11 +924,20 @@ func _back_to_lobby() -> void:
 
 
 func _update_auto_start() -> void:
-	if auto_start and phase == "lobby" and players.size() >= MIN_PLAYERS:
+	if auto_start and phase == "lobby" and players.size() >= _least():
+		var full := mode != "" and players.size() >= max_players
+		var wait := AUTO_START_MS if mode == "" else int((MODE_START_MS if full else RANKED_START_MS) * mode_wait)
 		if auto_start_at == 0:
-			auto_start_at = now_ms() + AUTO_START_MS
+			auto_start_at = now_ms() + wait
+		elif full:  # the last seat was taken: no reason to wait longer
+			auto_start_at = mini(auto_start_at, now_ms() + wait)
 	else:
 		auto_start_at = 0
+
+
+## Players needed for a start without the host.
+func _least() -> int:
+	return MIN_PLAYERS if mode == "" else int(MODES[mode].least)
 
 
 func _pick_host() -> void:
@@ -929,6 +988,9 @@ func view_for(me: Dictionary) -> Dictionary:
 			"pro": bool(p.get("pro", false)),  # Pro players: badge and gold name
 			"ring": str(p.get("ring", "")),  # shop: talking ring colour
 			"bubble": str(p.get("bubble", "")),  # shop: chat line style
+			"line": str(p.get("line", "")),  # shop: shape of the voting line
+			"king": str(p.get("king", "")),  # shop: the whole set this player wears ("king of the table")
+			"rp": int(p.get("rp", 1000)) if mode == "ranked" else 0,  # ranked: the rank under the name
 			"alive": p.alive,
 			"silenced": p.id == silenced,
 			"role": p.role if visible and p.role != "" else null,
@@ -962,6 +1024,8 @@ func view_for(me: Dictionary) -> Dictionary:
 		"name": name,
 		"isPublic": is_public,
 		"pace": pace,
+		"mode": mode,
+		"least": _least(),
 		"mafia": mafia_count,
 		"mafiaMax": max_mafia(players.size()),
 		"openTalk": open_talk,
@@ -1051,16 +1115,16 @@ func _trim_bots() -> void:
 	if phase != "lobby":
 		return
 	var ids := _bot_ids()
-	while not ids.is_empty() and (players.size() > BOT_TARGET or _humans() == 0):
+	while not ids.is_empty() and (players.size() > _bot_target() or _humans() == 0):
 		_remove_bot(ids.pop_back())
 
 
 func _bots_tick(now: int) -> void:
 	if phase == "lobby":
-		if not bot_fill or _humans() == 0 or players.size() >= BOT_TARGET:
+		if not bot_fill or _humans() == 0 or players.size() >= _bot_target():
 			_bot_add_at = 0
 			return
-		if now - _human_join_at < bot_wait_ms:
+		if now - _human_join_at < (bot_wait_ms / 2 if mode == "fast" else bot_wait_ms):
 			return
 		if _bot_add_at == 0:
 			_bot_add_at = now + randi_range(500, 2500)

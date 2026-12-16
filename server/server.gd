@@ -23,6 +23,9 @@ const HANDSHAKE_MS := 10000  # a connection must finish opening within this time
 const DEFAULT_NAMES := {"ar": "لاعب", "ru": "Игрок", "en": "Player", "tr": "Oyuncu", "de": "Spieler"}
 
 
+const Progression := preload("res://progression.gd")
+
+
 class Client:
 	var id: String
 	var token: String
@@ -78,6 +81,8 @@ func _ready() -> void:
 			port = int(arg.get_slice("=", 1))
 		elif arg.begins_with("--grace="):
 			Room.grace_ms = int(arg.get_slice("=", 1))
+		elif arg.begins_with("--modewait="):
+			Room.mode_wait = float(arg.get_slice("=", 1))
 		elif arg.begins_with("--botwait="):
 			Room.bot_wait_ms = int(arg.get_slice("=", 1))
 	var store := Store.new()
@@ -161,6 +166,25 @@ func _send(id: String, data: Dictionary) -> void:
 		c.ws.send_text(JSON.stringify(data))
 
 
+## A rewarded ad watched to the end (the app asks after the ad SDK reported the reward): a few coins,
+## Progression.AD_COINS_PER_DAY times a day.
+func _ad_coins(c: Client) -> void:
+	if c.account == "":
+		return
+	var p: Dictionary = await _social.store.get_player(c.account)
+	if p.is_empty():
+		return
+	var prog := Progression.clean(p.get("progress"))
+	var left := Progression.ad_coins_left(prog)
+	if left <= 0:
+		_send(c.id, {"t": "ad_coins_done", "ok": false, "left": 0})
+		return
+	prog["ac"] = {"day": Progression.today(), "n": Progression.AD_COINS_PER_DAY - left + 1}
+	prog.coins = int(prog.coins) + Progression.AD_COINS
+	await _social._save_progress(c.account, prog, [], Progression.level_of(prog.xp)[0], 0)
+	_send(c.id, {"t": "ad_coins_done", "ok": true, "coins": Progression.AD_COINS, "left": left - 1})
+
+
 func _handle(c: Client, text: String) -> void:
 	var parsed: Variant = JSON.parse_string(text)
 	if typeof(parsed) != TYPE_DICTIONARY:
@@ -168,6 +192,9 @@ func _handle(c: Client, text: String) -> void:
 	var m: Dictionary = parsed
 	if _social.handles(str(m.get("t", ""))):
 		_social.handle(c, m)
+		return
+	if str(m.get("t", "")) == "ad_coins":
+		_ad_coins(c)
 		return
 	var room: Room = _rooms.get(c.room_code)
 	var err := ""
@@ -185,13 +212,25 @@ func _handle(c: Client, text: String) -> void:
 		"join":
 			_leave(c, false)
 			var target: Room = _rooms.get(str(m.get("code", "")).strip_edges().to_upper())
-			err = "room_not_found" if target == null else _enter_room(c, target, _clean_name(m), m)
+			if target != null and target.mode == "ranked":
+				err = "room_full"  # ranked rooms are put together by level and rating only
+			else:
+				err = "room_not_found" if target == null else _enter_room(c, target, _clean_name(m), m)
 		"quick":
 			_leave(c, false)
 			var player_name := _clean_name(m)
 			var target: Room = null
-			for r: Room in _rooms.values():
-				if r.is_public and r.is_open():
+			var mode := str(m.get("mode", ""))
+			if Room.MODES.has(mode):
+				if mode == "ranked" and c.account == "":
+					err = "ranked_sign_in"
+				else:
+					err = _enter_room(c, _mode_room(c, mode, player_name, str(m.get("lang", ""))), player_name, m)
+				if err != "":
+					_send(c.id, {"t": "error", "code": err})
+				return
+			for r: Room in _rooms.values():  # apps without the modes: any open room but ranked
+				if r.is_public and r.mode != "ranked" and r.is_open():
 					target = r
 					break
 			if target == null:
@@ -203,7 +242,7 @@ func _handle(c: Client, text: String) -> void:
 		"list":
 			var listed := []
 			for r: Room in _rooms.values():
-				if r.is_public and r.is_open():
+				if r.is_public and r.mode != "ranked" and r.is_open():
 					listed.append(r.summary())
 			_send(c.id, {"t": "rooms", "rooms": listed})
 		"resume":
@@ -296,6 +335,29 @@ func _resume(c: Client, token: String) -> void:
 	room.reconnect_player(c.id)
 
 
+## A room of the start button for this player: one that waits for people (ranked: of about the same level and
+## rating, the closest first), or a new one.
+func _mode_room(c: Client, mode: String, player_name: String, lang: String) -> Room:
+	var best: Room = null
+	var near := INF
+	var level := int(c.progress.get("level", 1))
+	var rp := int(c.progress.get("rp", Progression.START_RP))
+	for r: Room in _rooms.values():
+		if r.mode != mode or not r.is_open() or r.seats_taken() == 0:
+			continue
+		var d := r.distance_to(level, rp) if mode == "ranked" else -float(r.players.size())  # the fullest first
+		if mode == "ranked" and d > r.reach(Room.now_ms()):
+			continue
+		if d < near:
+			near = d
+			best = r
+	if best == null:
+		best = _new_room(player_name, true, int(Room.MODES[mode].seats))
+		best.lang = lang
+		best.set_mode(mode)
+	return best
+
+
 func _new_room(room_name: String, public: bool, max_count: int) -> Room:
 	var code := ""
 	while code == "" or _rooms.has(code):
@@ -331,11 +393,28 @@ func _enter_room(c: Client, room: Room, player_name: String, m: Dictionary) -> S
 		c.room_code = room.code
 		_social.room_changed(c)
 		_social.block_alert(c, room)
-		if bool(_social.room_extra(c).get("pro", false)):  # a Pro player's entrance: everyone sees it
-			room.announce({"t": "pro_enter", "name": player_name, "frame": str(_social.room_extra(c).get("frame", "")), "account": c.account})
+		_arrive(c, room, player_name)
 	elif room.is_empty():
 		_rooms.erase(room.code)
 	return err
+
+
+## Somebody came in. Who wears a whole set is the king of the table: the ring and the line are known here, and only when
+## they fit together is the rest looked up (read only). Then everyone sees the entrance the player wears (Pro: the theatre).
+func _arrive(c: Object, room: Object, player_name: String) -> void:
+	var extra: Dictionary = _social.room_extra(c)
+	var king := ""
+	var sets: Array = Progression.SETS.values() + Progression.PRO_SETS.values()
+	if sets.any(func(items: Array) -> bool: return items.has(str(extra.get("ring", ""))) and items.has(str(extra.get("line", "")))):
+		var p: Dictionary = await _social.store.get_player(c.account)
+		var sum := Progression.summary(Progression.clean(p.get("progress")))
+		king = Progression.worn_set(sum.eq)
+		if king != "":
+			room.set_progress(c.account, sum.level, sum.frame, sum.title, sum.pro, sum.eq)
+	if bool(extra.get("pro", false)) or str(extra.get("entry", "")) != "":
+		# an app before 1.7 shows its "Pro" plate for "pro_enter", so others come with a name it doesn't know
+		room.announce({"t": "pro_enter" if bool(extra.get("pro", false)) else "enter", "name": player_name, "frame": str(extra.get("frame", "")), "account": c.account,
+			"entry": str(extra.get("entry", "")), "king": king})
 
 
 ## Social puts a player into a room (join a friend, after any approvals); same checks as "join".

@@ -166,7 +166,9 @@ const FREE_GIFT := "rose"
 
 ## The shop: things bought with coins, worn by the player. id: [kind, coins, rarity].
 ## Kinds: "ring" (a coloured ring round your portrait while you talk; everyone sees it), "table" (the cloth
-## of your own game table), "bubble" (how your chat lines look to everyone). One item each week is cheaper.
+## of your own game table), "bubble" (how your chat lines look to everyone), "line" (the shape of your voting
+## line; everyone sees it), "clock" (the watch on your own table), "entry" (how the player comes into a
+## room; everyone sees it). One item each week is cheaper.
 const SHOP := {
 	"ring_brass": ["ring", 120, "common"], "ring_ruby": ["ring", 300, "rare"],
 	"ring_smoke": ["ring", 500, "epic"], "ring_gold": ["ring", 900, "legendary"],
@@ -174,16 +176,109 @@ const SHOP := {
 	"table_black": ["table", 500, "epic"],
 	"bubble_telegram": ["bubble", 100, "common"], "bubble_card": ["bubble", 250, "rare"],
 	"bubble_gold": ["bubble", 450, "epic"],
+	"ring_bars": ["ring", 350, "rare"], "ring_stars": ["ring", 450, "rare"],
+	"ring_flame": ["ring", 700, "epic"], "ring_bolt": ["ring", 1000, "legendary"],
+	"line_thread": ["line", 150, "common"], "line_smoke": ["line", 300, "rare"],
+	"line_bullets": ["line", 500, "epic"], "line_fire": ["line", 700, "epic"],
+	"line_bolt": ["line", 1000, "legendary"],
+	"table_rain": ["table", 800, "epic"], "table_smoke": ["table", 900, "epic"],
+	"table_roulette": ["table", 1200, "legendary"], "table_lava": ["table", 1400, "legendary"],
+	"table_galaxy": ["table", 1600, "legendary"],
+	"ring_radar": ["ring", 400, "rare"], "ring_suits": ["ring", 550, "epic"],
+	"ring_bullets": ["ring", 650, "epic"], "ring_rose": ["ring", 750, "epic"],
+	"ring_poison": ["ring", 800, "epic"], "ring_ice": ["ring", 1100, "legendary"],
+	"line_chalk": ["line", 200, "common"], "line_steps": ["line", 400, "rare"],
+	"line_cards": ["line", 600, "epic"], "line_coins": ["line", 750, "epic"],
+	"line_poison": ["line", 800, "epic"], "line_laser": ["line", 1100, "legendary"],
+	"clock_steel": ["clock", 400, "rare"], "clock_neon": ["clock", 700, "epic"],
+	"clock_bomb": ["clock", 900, "epic"], "clock_moon": ["clock", 1100, "legendary"],
+	"clock_gears": ["clock", 1300, "legendary"],
+	"clock_casino": ["clock", 800, "epic"], "clock_poison": ["clock", 850, "epic"],
+	"clock_storm": ["clock", 1150, "legendary"], "clock_fire": ["clock", 1200, "legendary"],
+	"table_suits": ["table", 700, "rare"], "table_ocean": ["table", 900, "epic"],
+	"table_poison": ["table", 1000, "epic"], "table_storm": ["table", 1200, "legendary"],
+	"table_aurora": ["table", 1400, "legendary"], "table_clockwork": ["table", 1600, "legendary"],
+	## legendary entrances across the whole screen (ProEntry); the first three came free with Pro
+	"entry_pro_royal": ["entry", 1500, "legendary"], "entry_pro_car": ["entry", 1600, "legendary"],
+	"entry_pro_storm": ["entry", 1700, "legendary"], "entry_raid": ["entry", 1500, "legendary"],
+	"entry_vault": ["entry", 1800, "legendary"], "entry_eclipse": ["entry", 1800, "legendary"],
+	"entry_phoenix": ["entry", 2000, "legendary"],
+	"entry_warmap": ["entry", 1600, "legendary"], "entry_airraid": ["entry", 1800, "legendary"],
+	"entry_tank": ["entry", 2000, "legendary"], "entry_fighter": ["entry", 2000, "legendary"],
+	"entry_ship": ["entry", 2200, "legendary"], "entry_drop": ["entry", 2400, "legendary"],
+	## entrance cards (SetCard), one for every set
+	"entry_casino": ["entry", 750, "epic"], "entry_fire": ["entry", 1000, "legendary"], "entry_poison": ["entry", 800, "epic"],
+	"entry_storm": ["entry", 1000, "legendary"], "entry_gang": ["entry", 750, "epic"], "entry_detective": ["entry", 500, "rare"],
+	"entry_moon": ["entry", 800, "epic"], "entry_neon": ["entry", 800, "epic"], "entry_rich": ["entry", 1200, "legendary"],
 }
-const SHOP_KINDS := ["ring", "table", "bubble"]
+## Only for Pro players: never sold for coins, worn while the account is Pro. id: [kind, 0, rarity].
+const PRO_ITEMS := {
+	"ring_pro_crown": ["ring", 0, "legendary"], "ring_pro_diamond": ["ring", 0, "legendary"],
+	"table_pro_gold": ["table", 0, "legendary"], "table_pro_diamond": ["table", 0, "legendary"],
+	"ring_pro_galaxy": ["ring", 0, "legendary"], "ring_pro_wings": ["ring", 0, "legendary"],
+	"line_pro_galaxy": ["line", 0, "legendary"], "line_pro_ribbon": ["line", 0, "legendary"],
+	"clock_pro_royal": ["clock", 0, "legendary"], "clock_pro_eclipse": ["clock", 0, "legendary"],
+	"entry_pro_royal": ["entry", 0, "legendary"], "entry_pro_car": ["entry", 0, "legendary"],
+	"entry_pro_storm": ["entry", 0, "legendary"], "entry_pro_plate": ["entry", 0, "legendary"],
+	"table_pro_royal": ["table", 0, "legendary"], "table_pro_blackhole": ["table", 0, "legendary"],
+	"line_pro_chain": ["line", 0, "legendary"], "line_pro_diamond": ["line", 0, "legendary"],
+}
+const SHOP_KINDS := ["ring", "line", "table", "clock", "entry", "bubble"]
+## The weekly deal only goes round these: app versions from before the voting lines work out the deal's
+## price themselves from this same list, so it must not change while they are in use.
+const DEAL_ITEMS := ["ring_brass", "ring_ruby", "ring_smoke", "ring_gold", "table_green", "table_navy",
+	"table_black", "bubble_telegram", "bubble_card", "bubble_gold"]
 const DEAL_OFF := 30  # per cent off the item of the week
+
+
+## Sets: things of one style, bought together for less (each of them is also sold alone). Who already owns
+## some of them pays only for the rest. The Pro sets are put on with one tap.
+const SETS := {
+	"set_casino": ["ring_suits", "line_cards", "table_roulette", "clock_casino", "entry_casino"],
+	"set_fire": ["ring_flame", "line_fire", "table_lava", "clock_fire", "entry_fire"],
+	"set_poison": ["ring_poison", "line_poison", "table_poison", "clock_poison", "entry_poison"],
+	"set_storm": ["ring_bolt", "line_bolt", "table_storm", "clock_storm", "entry_storm"],
+	"set_gang": ["ring_bullets", "line_bullets", "table_smoke", "clock_bomb", "entry_gang"],
+	"set_detective": ["ring_radar", "line_steps", "table_rain", "clock_steel", "entry_detective"],
+	"set_moon": ["ring_stars", "line_smoke", "table_galaxy", "clock_moon", "entry_moon"],
+	"set_neon": ["ring_bars", "line_laser", "table_aurora", "clock_neon", "entry_neon"],
+	"set_rich": ["ring_gold", "line_coins", "table_clockwork", "clock_gears", "entry_rich"],
+}
+const PRO_SETS := {
+	"set_pro_royal": ["ring_pro_crown", "line_pro_ribbon", "table_pro_royal", "clock_pro_royal", "entry_pro_royal"],
+	"set_pro_diamond": ["ring_pro_diamond", "line_pro_diamond", "table_pro_diamond", "clock_pro_royal", "entry_pro_storm"],
+	"set_pro_galaxy": ["ring_pro_galaxy", "line_pro_galaxy", "table_pro_blackhole", "clock_pro_eclipse", "entry_pro_storm"],
+	"set_pro_gold": ["ring_pro_wings", "line_pro_chain", "table_pro_gold", "clock_pro_eclipse", "entry_pro_car"],
+}
+const SET_OFF := 25  # per cent off when at least two things are missing
+
+
+static func set_missing(id: String, own: Array) -> Array:
+	return (SETS[id] as Array).filter(func(item: String) -> bool: return not own.has(item))
+
+
+## [what the missing things cost one by one, what they cost together].
+static func set_price(id: String, own: Array) -> Array[int]:
+	var missing := set_missing(id, own)
+	var alone := 0
+	for item: String in missing:
+		alone += shop_price(item)
+	return [alone, int(alone * (100 - SET_OFF) / 1000.0) * 10 if missing.size() > 1 else alone]
+
 
 
 ## This week's cheaper item (the same for everyone, changes every Monday).
 static func shop_deal() -> String:
-	var ids: Array = SHOP.keys()
+	var ids: Array = DEAL_ITEMS
 	var week := int((Time.get_unix_time_from_system() / 86400.0 + 3.0) / 7.0)  # weeks counted from a Monday
 	return str(ids[week % ids.size()])
+
+
+## "ring", "line", "table", "bubble" of a shop or Pro item, "" if there is no such item.
+static func item_kind(id: String) -> String:
+	if SHOP.has(id):
+		return str(SHOP[id][0])
+	return str(PRO_ITEMS[id][0]) if PRO_ITEMS.has(id) else ""
 
 
 ## Seconds left until this week's deal changes.
@@ -279,7 +374,7 @@ static func clean(raw: Variant) -> Dictionary:
 	if not p.get("own") is Array:
 		p["own"] = []  # shop items bought with coins
 	if not p.get("eq") is Dictionary:
-		p["eq"] = {}  # shop items worn: {ring, table, bubble}
+		p["eq"] = {}  # shop items worn: {ring, line, table, bubble}
 	p["sg"] = int(p.get("sg", 0))  # ranked games this season
 	p["rk"] = int(p.get("rk", 0))  # ranked games ever
 	if int(p.get("rv", 0)) < RATING_VERSION:
@@ -465,6 +560,15 @@ static func rank_game(p: Dictionary, r: Dictionary, group: Array, players: int, 
 	return {"delta": delta, "ranked": true, "reason": reason, "before": before, "after": after, "rp": p.rp}
 
 ## What the app gets: level and XP bar, rank and RP bar, stats, achievements, unlocked / equipped.
+## Coins for a rewarded ad watched to the end: so many coins, so many times a day.
+const AD_COINS := 10
+const AD_COINS_PER_DAY := 5
+
+static func ad_coins_left(p: Dictionary) -> int:
+	var d: Dictionary = p.get("ac") if p.get("ac") is Dictionary else {}
+	return maxi(0, AD_COINS_PER_DAY - int(d.get("n", 0))) if str(d.get("day", "")) == today() else AD_COINS_PER_DAY
+
+
 static func today() -> String:
 	return Time.get_date_string_from_system(true)
 
@@ -538,20 +642,34 @@ static func summary(p: Dictionary) -> Dictionary:
 		"frames": frames_of(p), "titles": titles_of(p), "frame": frame, "title": title,
 		"rp": p.rp, "rank": rank, "rank_min": int(RANKS[rank][1]), "rank_next": next_rp, "best_rank": p.best_rank,
 		"season": p.season, "hist": p.hist, "season_games": p.sg, "ranked_games": p.rk, "best_season": best_season_rank(p),
-		"pro": p.pro, "coins": p.coins, "free_gift": str((p.get("fg") if p.get("fg") is Dictionary else {}).get("day", "")) != today(),
+		"pro": p.pro, "coins": p.coins, "ad_coins_left": ad_coins_left(p), "free_gift": str((p.get("fg") if p.get("fg") is Dictionary else {}).get("day", "")) != today(),
 		"daily": daily_state(p), "missions": _missions_view(p),
 		"referred": str(p.get("rf", "")) != "", "referral_done": bool(p.get("rfd", false)),
 		"own": p.own, "eq": worn(p), "deal": shop_deal(), "deal_left": shop_deal_left()}
 
 
-## The shop items a player wears, only ones they own.
+## May this player wear the item: bought with coins, or a Pro item while the account is Pro.
+static func can_wear(p: Dictionary, id: String) -> bool:
+	return bool(p.get("pro", false)) if PRO_ITEMS.has(id) else SHOP.has(id) and (p.own as Array).has(id)
+
+
+## The shop items a player wears, only ones they may wear.
 static func worn(p: Dictionary) -> Dictionary:
 	var out := {}
 	for kind: String in SHOP_KINDS:
 		var id := str((p.eq as Dictionary).get(kind, ""))
-		if (p.own as Array).has(id) and SHOP.has(id) and SHOP[id][0] == kind:
+		if item_kind(id) == kind and can_wear(p, id):
 			out[kind] = id
 	return out
+
+
+## The set somebody wears from head to toe ("" = none): the king of the table. Any entrance goes with it.
+static func worn_set(eq: Dictionary) -> String:
+	for sets: Dictionary in [SETS, PRO_SETS]:
+		for id: String in sets:
+			if (sets[id] as Array).all(func(item: String) -> bool: return item_kind(item) == "entry" or str(eq.get(item_kind(item), "")) == item):
+				return id
+	return ""
 
 
 static func _missions_view(p: Dictionary) -> Array:

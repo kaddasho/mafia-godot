@@ -31,7 +31,7 @@ func handles(t: String) -> bool:
 	return t in ["auth", "friends", "search", "friend_request", "friend_respond", "friend_remove", "msg_send", "msg_history",
 		"invite", "photo_set", "photo_remove", "photo_get", "img_send", "img_get", "block", "unblock", "report",
 		"report_msg", "link_start", "link_finish", "link_native", "ad_double", "account_delete", "privacy", "join_friend", "join_answer", "host_answer", "invite_answer", "equip", "leaderboard",
-		"daily_claim", "pro_verify", "pro_double", "referral", "pro_gift", "gift_send", "shop_buy", "shop_wear"]
+		"daily_claim", "pro_verify", "pro_double", "referral", "pro_gift", "gift_send", "shop_buy", "shop_wear", "shop_set"]
 
 
 func handle(c: Object, m: Dictionary) -> void:
@@ -96,6 +96,8 @@ func handle(c: Object, m: Dictionary) -> void:
 			await _pro_gift(c, str(m.get("to", "")).to_lower())
 		"shop_buy":
 			await _shop_buy(c, str(m.get("item", "")))
+		"shop_set":
+			await _shop_set(c, str(m.get("set", "")))
 		"shop_wear":
 			await _shop_wear(c, str(m.get("kind", "")), str(m.get("item", "")))
 		"gift_send":
@@ -204,8 +206,8 @@ func _auth(c: Object, m: Dictionary) -> void:
 		"country": str(p.get("country", "")) if p.get("country") != null else "", "avatar": clampi(int(m.get("avatar", 0)), 0, 15)}
 	var prog := Progression.clean(p.get("progress"))
 	var sum := Progression.summary(prog)
-	c.progress = {"level": sum.level, "frame": sum.frame, "title": sum.title, "pro": sum.pro,
-		"ring": str(sum.eq.get("ring", "")), "bubble": str(sum.eq.get("bubble", ""))}
+	c.progress = {"level": sum.level, "rp": int(sum.rp), "frame": sum.frame, "title": sum.title, "pro": sum.pro,
+		"ring": str(sum.eq.get("ring", "")), "bubble": str(sum.eq.get("bubble", "")), "line": str(sum.eq.get("line", "")), "entry": str(sum.eq.get("entry", ""))}
 	c.account = id
 	c.photo = str(p.get("photo", "")) if p.get("photo") != null else ""
 	online[id] = c
@@ -729,7 +731,7 @@ func _try_join(c: Object, friend: Object) -> void:
 	if room == null:
 		_err(c, "friend_unavailable")
 		return
-	if room.seats_taken() >= room.max_players:
+	if room.mode == "ranked" or (room.seats_taken() >= room.max_players and not room.is_open()):
 		_err(c, "room_full")
 		return
 	if not room.is_public and room.host_id != friend.id:
@@ -830,6 +832,7 @@ func room_extra(c: Object) -> Dictionary:
 ## summary with whatever the game unlocked.
 func record_match(results: Array, room: Object) -> void:
 	var accounts := results.map(func(r: Dictionary) -> String: return str(r.account))
+	var rated: bool = room.mode in ["", "ranked"]  # classic and fast are for fun: XP, but no rating
 	var gid: String = room.game_id  # read now: the room may start another game while this runs
 	# first everyone's rating before the game, for the team averages (Elo is team against team)
 	var progs := {}
@@ -861,7 +864,7 @@ func record_match(results: Array, room: Object) -> void:
 		var gained := Progression.add_game(prog, r)
 		prog["dx"] = {"g": gid, "xp": gained, "at": int(Time.get_unix_time_from_system())}  # a rewarded ad can double it
 		var side := "mafia" if str(r.role) in ["mafia", "silencer"] else "town"
-		var rank := Progression.rank_game(prog, r, r.get("group", accounts), int(r.get("players", accounts.size())), int(r.get("rounds", 0)),
+		var rank := Progression.rank_game(prog, r, r.get("group", accounts), int(r.get("players", accounts.size())) if rated else 0, int(r.get("rounds", 0)),
 			avg.call(side), avg.call("town" if side == "mafia" else "mafia"))
 		var new: Array = Progression.check_achievements(prog)
 		await _save_progress(account, prog, new, before, gained, was, rank)
@@ -1157,8 +1160,8 @@ func _save_progress(account: String, prog: Dictionary, new: Array, level_before:
 	var c: Object = online.get(account)
 	if c == null:
 		return
-	c.progress = {"level": sum.level, "frame": sum.frame, "title": sum.title, "pro": sum.pro,
-		"ring": str(sum.eq.get("ring", "")), "bubble": str(sum.eq.get("bubble", ""))}
+	c.progress = {"level": sum.level, "rp": int(sum.rp), "frame": sum.frame, "title": sum.title, "pro": sum.pro,
+		"ring": str(sum.eq.get("ring", "")), "bubble": str(sum.eq.get("bubble", "")), "line": str(sum.eq.get("line", "")), "entry": str(sum.eq.get("entry", ""))}
 	var msg := {"t": "progress", "p": sum, "new": new, "level_up": sum.level > level_before, "gained": gained}
 	if not was.is_empty():
 		msg["new_frames"] = sum.frames.filter(func(id: String) -> bool: return not was[0].has(id))
@@ -1240,13 +1243,37 @@ func _shop_buy(c: Object, item: String) -> void:
 	_send(c, {"t": "shop_done", "ok": true, "item": item, "coins": prog.coins})
 
 
+## A whole set: buys what is missing of it (cheaper together) and puts all of it on. A Pro set is only put on.
+func _shop_set(c: Object, id: String) -> void:
+	var items: Array = Progression.SETS.get(id, Progression.PRO_SETS.get(id, []))
+	if items.is_empty():
+		_send(c, {"t": "shop_done", "ok": false, "why": "item"})
+		return
+	var p: Dictionary = await store.get_player(c.account)
+	var prog := Progression.clean(p.get("progress"))
+	if Progression.SETS.has(id):
+		var cost := Progression.set_price(id, prog.own)[1]
+		if int(prog.coins) < cost:
+			_send(c, {"t": "shop_done", "ok": false, "why": "coins"})
+			return
+		prog.coins = int(prog.coins) - cost
+		(prog.own as Array).append_array(Progression.set_missing(id, prog.own))
+	for item: String in items:
+		if not Progression.can_wear(prog, item):
+			_send(c, {"t": "shop_done", "ok": false, "why": "item"})
+			return
+		prog.eq[Progression.item_kind(item)] = item
+	await _save_progress(c.account, prog, [], Progression.level_of(prog.xp)[0], 0)
+	_send(c, {"t": "shop_done", "ok": true, "set": id, "coins": prog.coins})
+
+
 ## Wear an owned shop item of one kind, or none ("").
 func _shop_wear(c: Object, kind: String, item: String) -> void:
 	if not Progression.SHOP_KINDS.has(kind):
 		return
 	var p: Dictionary = await store.get_player(c.account)
 	var prog := Progression.clean(p.get("progress"))
-	if item != "" and (not (prog.own as Array).has(item) or not Progression.SHOP.has(item) or Progression.SHOP[item][0] != kind):
+	if item != "" and (Progression.item_kind(item) != kind or not Progression.can_wear(prog, item)):
 		_err(c, "not_unlocked")
 		return
 	prog.eq[kind] = item
