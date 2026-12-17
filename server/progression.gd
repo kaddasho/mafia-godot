@@ -735,3 +735,29 @@ static func _missions_view(p: Dictionary) -> Array:
 		var m: Array = MISSIONS[id]
 		out.append({"id": id, "n": mini(int(dm.c.get(m[0], 0)), int(m[1])), "of": int(m[1]), "xp": int(m[2]), "done": dm.done.has(id)})
 	return out
+
+
+## Is it one of the gift codes? Capitals, spaces and dashes make no difference; short codes do not count.
+static func code_ok(text: String, codes: String) -> bool:
+	var tidy := func(t: String) -> String: return t.to_upper().replace(" ", "").replace("-", "")
+	var typed: String = tidy.call(text.left(64))
+	if typed.length() < 8:
+		return false
+	for one: String in codes.split(",", false):
+		if tidy.call(one) == typed:
+			return true
+	return false
+
+
+## Withdrawn from sale (the app has the same list): a gift code does not bring them back.
+const NOT_SOLD := ["ring_brass", "ring_ruby", "ring_smoke", "ring_gold", "table_green", "table_navy", "table_black"]
+
+
+## Everything the shop sells, for nothing. Returns how many things were new.
+static func give_all(p: Dictionary) -> int:
+	var n := 0
+	for id: String in SHOP:
+		if not NOT_SOLD.has(id) and not (p.own as Array).has(id):
+			(p.own as Array).append(id)
+			n += 1
+	return n

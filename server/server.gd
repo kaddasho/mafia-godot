@@ -186,6 +186,39 @@ func _ad_coins(c: Client) -> void:
 	_send(c.id, {"t": "ad_coins_done", "ok": true, "coins": Progression.AD_COINS, "left": left - 1})
 
 
+const CODE_TRIES := 5  # wrong codes an account may type in an hour
+var _code_tries := {}  # account -> [wrong codes, when the hour is over (ms)]
+
+
+## A gift code typed in the shop. The codes live only in the server's settings (REDEEM_CODES, separated by
+## commas, eight letters or more), never in the code. A right one gives everything the shop sells.
+func _use_code(c: Client, text: String) -> void:
+	if c.account == "" or c.key_busy:
+		_send(c.id, {"t": "code_done", "ok": false, "why": "sign_in" if c.account == "" else "busy"})
+		return
+	var now := Room.now_ms()
+	var tries: Array = _code_tries.get(c.account, [0, 0])
+	if now > int(tries[1]):
+		tries = [0, now + 3600000]
+	if int(tries[0]) >= CODE_TRIES:
+		_send(c.id, {"t": "code_done", "ok": false, "why": "wait"})
+		return
+	if not Progression.code_ok(text, OS.get_environment("REDEEM_CODES")):
+		tries[0] = int(tries[0]) + 1
+		_code_tries[c.account] = tries
+		_send(c.id, {"t": "code_done", "ok": false, "why": "code"})
+		return
+	c.key_busy = true
+	var p: Dictionary = await _social.store.get_player(c.account)
+	if not p.is_empty():
+		var prog := Progression.clean(p.get("progress"))
+		var n := Progression.give_all(prog)
+		if n > 0:
+			await _social._save_progress(c.account, prog, [], Progression.level_of(prog.xp)[0], 0)
+		_send(c.id, {"t": "code_done", "ok": true, "n": n})
+	c.key_busy = false
+
+
 ## More keys for private rooms, for coins (n of them) or for a rewarded ad (n = 0).
 func _get_keys(c: Client, n: int) -> void:
 	if c.account == "" or c.key_busy:
@@ -231,6 +264,9 @@ func _handle(c: Client, text: String) -> void:
 		return
 	if str(m.get("t", "")) == "ad_coins":
 		_ad_coins(c)
+		return
+	if str(m.get("t", "")) == "code":
+		_use_code(c, str(m.get("code", "")))
 		return
 	if str(m.get("t", "")) == "key_get":
 		_get_keys(c, int(m.get("n", -1)))
