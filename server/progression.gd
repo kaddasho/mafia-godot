@@ -170,55 +170,55 @@ const FREE_GIFT := "rose"
 ## line; everyone sees it), "clock" (the watch on your own table), "entry" (how the player comes into a
 ## room; everyone sees it). One item each week is cheaper.
 const SHOP := {
-	"ring_brass": ["ring", 120, "common"], "ring_ruby": ["ring", 300, "rare"],
-	"ring_smoke": ["ring", 500, "epic"], "ring_gold": ["ring", 900, "legendary"],
-	"table_green": ["table", 150, "common"], "table_navy": ["table", 300, "rare"],
-	"table_black": ["table", 500, "epic"],
-	"bubble_telegram": ["bubble", 100, "common"], "bubble_card": ["bubble", 250, "rare"],
-	"bubble_gold": ["bubble", 450, "epic"],
-	"ring_bars": ["ring", 350, "rare"], "ring_stars": ["ring", 450, "rare"],
-	"ring_flame": ["ring", 700, "epic"], "ring_bolt": ["ring", 1000, "legendary"],
-	"line_thread": ["line", 150, "common"], "line_smoke": ["line", 300, "rare"],
-	"line_bullets": ["line", 500, "epic"], "line_fire": ["line", 700, "epic"],
-	"line_bolt": ["line", 1000, "legendary"],
-	"table_rain": ["table", 800, "epic"], "table_smoke": ["table", 900, "epic"],
-	"table_roulette": ["table", 1200, "legendary"], "table_lava": ["table", 1400, "legendary"],
-	"table_galaxy": ["table", 1600, "legendary"],
-	"ring_radar": ["ring", 400, "rare"], "ring_suits": ["ring", 550, "epic"],
-	"ring_bullets": ["ring", 650, "epic"], "ring_rose": ["ring", 750, "epic"],
-	"ring_poison": ["ring", 800, "epic"], "ring_ice": ["ring", 1100, "legendary"],
-	"line_chalk": ["line", 200, "common"], "line_steps": ["line", 400, "rare"],
-	"line_cards": ["line", 600, "epic"], "line_coins": ["line", 750, "epic"],
-	"line_poison": ["line", 800, "epic"], "line_laser": ["line", 1100, "legendary"],
-	"clock_steel": ["clock", 400, "rare"], "clock_neon": ["clock", 700, "epic"],
-	"clock_bomb": ["clock", 900, "epic"], "clock_moon": ["clock", 1100, "legendary"],
-	"clock_gears": ["clock", 1300, "legendary"],
-	"clock_casino": ["clock", 800, "epic"], "clock_poison": ["clock", 850, "epic"],
-	"clock_storm": ["clock", 1150, "legendary"], "clock_fire": ["clock", 1200, "legendary"],
-	"table_suits": ["table", 700, "rare"], "table_ocean": ["table", 900, "epic"],
-	"table_poison": ["table", 1000, "epic"], "table_storm": ["table", 1200, "legendary"],
-	"table_aurora": ["table", 1400, "legendary"], "table_clockwork": ["table", 1600, "legendary"],
+	"ring_brass": ["ring", 80, "common"], "ring_ruby": ["ring", 210, "rare"],
+	"ring_smoke": ["ring", 350, "epic"], "ring_gold": ["ring", 630, "legendary"],
+	"table_green": ["table", 110, "common"], "table_navy": ["table", 210, "rare"],
+	"table_black": ["table", 350, "epic"],
+	"bubble_telegram": ["bubble", 70, "common"], "bubble_card": ["bubble", 180, "rare"],
+	"bubble_gold": ["bubble", 320, "epic"],
+	"ring_bars": ["ring", 240, "rare"], "ring_stars": ["ring", 320, "rare"],
+	"ring_flame": ["ring", 490, "epic"], "ring_bolt": ["ring", 700, "legendary"],
+	"line_thread": ["line", 110, "common"], "line_smoke": ["line", 210, "rare"],
+	"line_bullets": ["line", 350, "epic"], "line_fire": ["line", 490, "epic"],
+	"line_bolt": ["line", 700, "legendary"],
+	"table_rain": ["table", 560, "epic"], "table_smoke": ["table", 630, "epic"],
+	"table_roulette": ["table", 840, "legendary"], "table_lava": ["table", 980, "legendary"],
+	"table_galaxy": ["table", 1120, "legendary"],
+	"ring_radar": ["ring", 280, "rare"], "ring_suits": ["ring", 390, "epic"],
+	"ring_bullets": ["ring", 450, "epic"], "ring_rose": ["ring", 530, "epic"],
+	"ring_poison": ["ring", 560, "epic"], "ring_ice": ["ring", 770, "legendary"],
+	"line_chalk": ["line", 140, "common"], "line_steps": ["line", 280, "rare"],
+	"line_cards": ["line", 420, "epic"], "line_coins": ["line", 530, "epic"],
+	"line_poison": ["line", 560, "epic"], "line_laser": ["line", 770, "legendary"],
+	"clock_steel": ["clock", 280, "rare"], "clock_neon": ["clock", 490, "epic"],
+	"clock_bomb": ["clock", 630, "epic"], "clock_moon": ["clock", 770, "legendary"],
+	"clock_gears": ["clock", 910, "legendary"],
+	"clock_casino": ["clock", 560, "epic"], "clock_poison": ["clock", 600, "epic"],
+	"clock_storm": ["clock", 810, "legendary"], "clock_fire": ["clock", 840, "legendary"],
+	"table_suits": ["table", 490, "rare"], "table_ocean": ["table", 630, "epic"],
+	"table_poison": ["table", 700, "epic"], "table_storm": ["table", 840, "legendary"],
+	"table_aurora": ["table", 980, "legendary"], "table_clockwork": ["table", 1120, "legendary"],
 	## legendary entrances across the whole screen (ProEntry); the first three came free with Pro
-	"entry_pro_royal": ["entry", 1500, "legendary"], "entry_pro_car": ["entry", 1600, "legendary"],
-	"entry_pro_storm": ["entry", 1700, "legendary"], "entry_raid": ["entry", 1500, "legendary"],
-	"entry_vault": ["entry", 1800, "legendary"], "entry_eclipse": ["entry", 1800, "legendary"],
-	"entry_phoenix": ["entry", 2000, "legendary"],
-	"entry_warmap": ["entry", 1600, "legendary"], "entry_airraid": ["entry", 1800, "legendary"],
-	"entry_tank": ["entry", 2000, "legendary"], "entry_fighter": ["entry", 2000, "legendary"],
-	"entry_ship": ["entry", 2200, "legendary"], "entry_drop": ["entry", 2400, "legendary"],
+	"entry_pro_royal": ["entry", 1050, "legendary"], "entry_pro_car": ["entry", 1120, "legendary"],
+	"entry_pro_storm": ["entry", 1190, "legendary"], "entry_raid": ["entry", 1050, "legendary"],
+	"entry_vault": ["entry", 1260, "legendary"], "entry_eclipse": ["entry", 1260, "legendary"],
+	"entry_phoenix": ["entry", 1400, "legendary"],
+	"entry_warmap": ["entry", 1120, "legendary"], "entry_airraid": ["entry", 1260, "legendary"],
+	"entry_tank": ["entry", 1400, "legendary"], "entry_fighter": ["entry", 1400, "legendary"],
+	"entry_ship": ["entry", 1540, "legendary"], "entry_drop": ["entry", 1680, "legendary"],
 	## entrance cards (SetCard), one for every set
-	"entry_casino": ["entry", 750, "epic"], "entry_fire": ["entry", 1000, "legendary"], "entry_poison": ["entry", 800, "epic"],
-	"entry_storm": ["entry", 1000, "legendary"], "entry_gang": ["entry", 750, "epic"], "entry_detective": ["entry", 500, "rare"],
-	"entry_moon": ["entry", 800, "epic"], "entry_neon": ["entry", 800, "epic"], "entry_rich": ["entry", 1200, "legendary"],
+	"entry_casino": ["entry", 530, "epic"], "entry_fire": ["entry", 700, "legendary"], "entry_poison": ["entry", 560, "epic"],
+	"entry_storm": ["entry", 700, "legendary"], "entry_gang": ["entry", 530, "epic"], "entry_detective": ["entry", 350, "rare"],
+	"entry_moon": ["entry", 560, "epic"], "entry_neon": ["entry", 560, "epic"], "entry_rich": ["entry", 840, "legendary"],
 	## frames, for who does not want to wait for the level that gives them free; worn with "equip", like any frame
-	"frame_lightning": ["frame", 400, "uncommon"], "frame_knight_shield": ["frame", 600, "rare"],
-	"frame_violet_night": ["frame", 650, "rare"], "frame_royal_ice": ["frame", 700, "rare"],
-	"frame_eye_of_truth": ["frame", 1000, "epic"], "frame_rose_gold": ["frame", 1000, "epic"],
-	"frame_pink_diamond": ["frame", 1200, "epic"], "frame_sapphire_angel": ["frame", 1300, "epic"],
-	"frame_golden_don": ["frame", 1800, "legendary"], "frame_black_emerald": ["frame", 1900, "legendary"],
-	"frame_black_rose": ["frame", 2000, "legendary"], "frame_dark_knight": ["frame", 2200, "legendary"],
-	"frame_hellfire": ["frame", 3000, "mythic"], "frame_violet_galaxy": ["frame", 3200, "mythic"],
-	"frame_eternal_legend": ["frame", 3500, "mythic"], "frame_rainbow_legend": ["frame", 4000, "mythic"],
+	"frame_lightning": ["frame", 280, "uncommon"], "frame_knight_shield": ["frame", 420, "rare"],
+	"frame_violet_night": ["frame", 450, "rare"], "frame_royal_ice": ["frame", 490, "rare"],
+	"frame_eye_of_truth": ["frame", 700, "epic"], "frame_rose_gold": ["frame", 700, "epic"],
+	"frame_pink_diamond": ["frame", 840, "epic"], "frame_sapphire_angel": ["frame", 910, "epic"],
+	"frame_golden_don": ["frame", 1260, "legendary"], "frame_black_emerald": ["frame", 1330, "legendary"],
+	"frame_black_rose": ["frame", 1400, "legendary"], "frame_dark_knight": ["frame", 1540, "legendary"],
+	"frame_hellfire": ["frame", 2100, "mythic"], "frame_violet_galaxy": ["frame", 2240, "mythic"],
+	"frame_eternal_legend": ["frame", 2450, "mythic"], "frame_rainbow_legend": ["frame", 2800, "mythic"],
 }
 ## Only for Pro players: never sold for coins, worn while the account is Pro. id: [kind, 0, rarity].
 const PRO_ITEMS := {
@@ -251,7 +251,7 @@ const SETS := {
 	"set_detective": ["ring_radar", "line_steps", "table_rain", "clock_steel", "entry_detective"],
 	"set_moon": ["ring_stars", "line_smoke", "table_galaxy", "clock_moon", "entry_moon"],
 	"set_neon": ["ring_bars", "line_laser", "table_aurora", "clock_neon", "entry_neon"],
-	"set_rich": ["ring_gold", "line_coins", "table_clockwork", "clock_gears", "entry_rich"],
+	"set_rich": ["ring_rose", "line_coins", "table_clockwork", "clock_gears", "entry_rich"],
 }
 const PRO_SETS := {
 	"set_pro_royal": ["ring_pro_crown", "line_pro_ribbon", "table_pro_royal", "clock_pro_royal", "entry_pro_royal"],
@@ -259,6 +259,8 @@ const PRO_SETS := {
 	"set_pro_galaxy": ["ring_pro_galaxy", "line_pro_galaxy", "table_pro_blackhole", "clock_pro_eclipse", "entry_pro_storm"],
 	"set_pro_gold": ["ring_pro_wings", "line_pro_chain", "table_pro_gold", "clock_pro_eclipse", "entry_pro_car"],
 }
+## What stood in a set before (new: old): who wears the old one still has the whole set.
+const OLD_PARTS := {"ring_rose": "ring_gold"}
 const SET_OFF := 25  # per cent off when at least two things are missing
 
 
@@ -573,7 +575,7 @@ static func rank_game(p: Dictionary, r: Dictionary, group: Array, players: int, 
 ## What the app gets: level and XP bar, rank and RP bar, stats, achievements, unlocked / equipped.
 ## Coins for a rewarded ad watched to the end: so many coins, so many times a day.
 const AD_COINS := 10
-const AD_COINS_PER_DAY := 5
+const AD_COINS_PER_DAY := 15
 
 static func ad_coins_left(p: Dictionary) -> int:
 	var d: Dictionary = p.get("ac") if p.get("ac") is Dictionary else {}
@@ -721,7 +723,7 @@ static func worn(p: Dictionary) -> Dictionary:
 static func worn_set(eq: Dictionary) -> String:
 	for sets: Dictionary in [SETS, PRO_SETS]:
 		for id: String in sets:
-			if (sets[id] as Array).all(func(item: String) -> bool: return item_kind(item) == "entry" or str(eq.get(item_kind(item), "")) == item):
+			if (sets[id] as Array).all(func(item: String) -> bool: return item_kind(item) == "entry" or str(eq.get(item_kind(item), "")) in [item, OLD_PARTS.get(item, item)]):
 				return id
 	return ""
 
